@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>银行家算法互动实验</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f7fbfd;
+      --surface: #ffffff;
+      --surface-soft: #eef8fc;
+      --text: #173042;
+      --muted: #5e7280;
+      --border: rgba(70, 117, 144, 0.2);
+      --accent: #2580b8;
+      --accent-soft: rgba(73, 177, 245, 0.14);
+      --success: #16835f;
+      --success-soft: #e9f8f1;
+      --danger: #c34545;
+      --danger-soft: #fff0f0;
+      --warning: #a56713;
+      --warning-soft: #fff7e6;
+      --shadow: 0 12px 34px rgba(28, 75, 103, 0.1);
+    }
+
+    :root[data-theme='dark'] {
+      color-scheme: dark;
+      --bg: #142028;
+      --surface: #1b2a34;
+      --surface-soft: #213742;
+      --text: #e8f4fa;
+      --muted: #a4b8c3;
+      --border: rgba(165, 203, 222, 0.2);
+      --accent: #66c2f2;
+      --accent-soft: rgba(102, 194, 242, 0.14);
+      --success: #75d6ae;
+      --success-soft: #19392f;
+      --danger: #ff8d8d;
+      --danger-soft: #402426;
+      --warning: #f0bb65;
+      --warning-soft: #3b3020;
+      --shadow: 0 12px 34px rgba(0, 0, 0, 0.22);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 18px;
+      color: var(--text);
+      background: var(--bg);
+      font: 14px/1.6 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+
+    .lab {
+      width: min(100%, 980px);
+      margin: 0 auto;
+    }
+
+    .intro,
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 15px;
+      box-shadow: var(--shadow);
+    }
+
+    .intro {
+      padding: 20px;
+      margin-bottom: 14px;
+    }
+
+    .eyebrow {
+      margin: 0 0 5px;
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    h2 {
+      margin: 0 0 8px;
+      font-size: clamp(20px, 4vw, 28px);
+      line-height: 1.3;
+    }
+
+    p {
+      margin: 0;
+      color: var(--muted);
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 15px;
+    }
+
+    button {
+      min-height: 38px;
+      padding: 8px 13px;
+      color: var(--text);
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font: inherit;
+      font-weight: 650;
+      cursor: pointer;
+      transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+    }
+
+    button:hover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      transform: translateY(-1px);
+    }
+
+    button:focus-visible {
+      outline: 3px solid var(--accent-soft);
+      outline-offset: 2px;
+    }
+
+    button[data-tone='safe'] {
+      color: var(--success);
+      border-color: color-mix(in srgb, var(--success) 45%, transparent);
+    }
+
+    button[data-tone='danger'] {
+      color: var(--danger);
+      border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+    }
+
+    .panel {
+      padding: 16px;
+      margin-top: 14px;
+    }
+
+    .status-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.4fr) minmax(220px, 0.8fr);
+      gap: 12px;
+    }
+
+    .status {
+      min-height: 92px;
+      padding: 14px;
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      background: var(--surface-soft);
+    }
+
+    .status strong {
+      display: block;
+      margin-bottom: 4px;
+      font-size: 15px;
+    }
+
+    .status[data-tone='safe'] {
+      color: var(--success);
+      background: var(--success-soft);
+      border-color: color-mix(in srgb, var(--success) 35%, transparent);
+    }
+
+    .status[data-tone='danger'] {
+      color: var(--danger);
+      background: var(--danger-soft);
+      border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+    }
+
+    .status[data-tone='warning'] {
+      color: var(--warning);
+      background: var(--warning-soft);
+      border-color: color-mix(in srgb, var(--warning) 35%, transparent);
+    }
+
+    .sequence {
+      display: flex;
+      align-items: center;
+      min-height: 42px;
+      margin-top: 10px;
+      padding: 9px 11px;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border-radius: 9px;
+      font-family: "SFMono-Regular", Consolas, monospace;
+      font-weight: 700;
+      overflow-wrap: anywhere;
+    }
+
+    .matrix-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .matrix-card {
+      min-width: 0;
+      padding: 12px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+    }
+
+    .matrix-card h3 {
+      margin: 0 0 8px;
+      font-size: 15px;
+    }
+
+    .matrix-card p {
+      margin-bottom: 9px;
+      font-size: 12px;
+    }
+
+    .table-scroll {
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      min-width: 360px;
+      border-collapse: collapse;
+      font-family: "SFMono-Regular", Consolas, monospace;
+      font-size: 12px;
+      text-align: center;
+    }
+
+    th,
+    td {
+      padding: 6px;
+      border: 1px solid var(--border);
+    }
+
+    th {
+      color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .available-row {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+      font-family: "SFMono-Regular", Consolas, monospace;
+    }
+
+    .vector {
+      padding: 7px 10px;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border-radius: 8px;
+      font-weight: 700;
+    }
+
+    .trace {
+      margin-top: 14px;
+      padding: 12px 14px;
+      color: var(--muted);
+      background: var(--surface-soft);
+      border-left: 3px solid var(--accent);
+      border-radius: 0 9px 9px 0;
+      white-space: pre-wrap;
+    }
+
+    code {
+      font-family: "SFMono-Regular", Consolas, monospace;
+    }
+
+    @media (max-width: 720px) {
+      body {
+        padding: 10px;
+      }
+
+      .status-grid,
+      .matrix-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .intro,
+      .panel {
+        padding: 14px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      * {
+        transition-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="lab">
+    <header class="intro">
+      <p class="eyebrow">Banker's Algorithm · Interactive Lab</p>
+      <h2>现在资源够，不代表可以借</h2>
+      <p>先申请 <code>P1 [1, 0, 2]</code>，系统得到新的安全状态；再申请 <code>P0 [0, 2, 0]</code>，单看可用资源足够，但试分配后没有任何进程能完成，于是账本必须回滚。</p>
+      <div class="toolbar" aria-label="实验操作">
+        <button type="button" data-tone="safe" data-action="safe">申请 P1 [1, 0, 2]</button>
+        <button type="button" data-tone="danger" data-action="unsafe">申请 P0 [0, 2, 0]</button>
+        <button type="button" data-action="illegal">非法请求 P0 [8, 0, 0]</button>
+        <button type="button" data-action="reset">重置账本</button>
+      </div>
+    </header>
+
+    <section class="panel" aria-live="polite">
+      <div class="status-grid">
+        <div id="status" class="status" data-tone="safe">
+          <strong id="status-title">初始状态安全</strong>
+          <span id="status-message">有可用资源，并且存在一条能让所有进程完成的安全序列。</span>
+        </div>
+        <div>
+          <p>当前安全性扫描结果</p>
+          <div id="sequence" class="sequence">P1 → P3 → P4 → P0 → P2</div>
+        </div>
+      </div>
+      <div id="trace" class="trace">点击“申请 P1”开始试分配。</div>
+    </section>
+
+    <section class="panel">
+      <div class="available-row">
+        <span>Available</span>
+        <span id="available" class="vector">[3, 3, 2]</span>
+      </div>
+      <div class="matrix-grid">
+        <article class="matrix-card">
+          <h3>Max</h3>
+          <p>每个进程对 A/B/C 的最大需求。</p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr><th>进程</th><th>A</th><th>B</th><th>C</th></tr>
+              </thead>
+              <tbody id="max-table"></tbody>
+            </table>
+          </div>
+        </article>
+        <article class="matrix-card">
+          <h3>Allocation</h3>
+          <p>当前已经占用的资源。</p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr><th>进程</th><th>A</th><th>B</th><th>C</th></tr>
+              </thead>
+              <tbody id="allocation-table"></tbody>
+            </table>
+          </div>
+        </article>
+        <article class="matrix-card">
+          <h3>Need = Max − Allocation</h3>
+          <p>完成前还需要的资源。</p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr><th>进程</th><th>A</th><th>B</th><th>C</th></tr>
+              </thead>
+              <tbody id="need-table"></tbody>
+            </table>
+          </div>
+        </article>
+        <article class="matrix-card">
+          <h3>如何在扫描中结束</h3>
+          <p>每轮若有进程满足 <code>Need[i] ≤ Work</code>，就释放它的 <code>Allocation</code> 并标记完成。</p>
+          <p>若一整轮没有任何新进展，立即返回“不安全”，不进入死循环。</p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const INITIAL = {
+      available: [3, 3, 2],
+      max: [
+        [7, 5, 3],
+        [3, 2, 2],
+        [9, 0, 2],
+        [2, 2, 2],
+        [4, 3, 3],
+      ],
+      allocation: [
+        [0, 1, 0],
+        [2, 0, 0],
+        [3, 0, 2],
+        [2, 1, 1],
+        [0, 0, 2],
+      ],
+    };
+
+    let state;
+
+    const cloneState = (source) => ({
+      available: source.available.slice(),
+      max: source.max.map((row) => row.slice()),
+      allocation: source.allocation.map((row) => row.slice()),
+    });
+
+    const calculateNeed = (source) =>
+      source.max.map((row, pid) =>
+        row.map((maximum, resource) => maximum - source.allocation[pid][resource])
+      );
+
+    const leq = (left, right) => left.every((value, index) => value <= right[index]);
+
+    const isSafe = (source) => {
+      const need = calculateNeed(source);
+      let work = source.available.slice();
+      const finish = Array(source.max.length).fill(false);
+      const sequence = [];
+
+      while (sequence.length < source.max.length) {
+        let progressed = false;
+
+        for (let pid = 0; pid < source.max.length; pid += 1) {
+          if (!finish[pid] && leq(need[pid], work)) {
+            work = work.map((value, resource) => value + source.allocation[pid][resource]);
+            finish[pid] = true;
+            sequence.push(pid);
+            progressed = true;
+          }
+        }
+
+        if (!progressed) {
+          return { safe: false, sequence: [] };
+        }
+      }
+
+      return { safe: true, sequence };
+    };
+
+    const formatVector = (vector) => `[${vector.join(', ')}]`;
+    const formatSequence = (sequence) => sequence.map((pid) => `P${pid}`).join(' → ');
+
+    const fillTable = (elementId, rows) => {
+      const body = document.getElementById(elementId);
+      body.innerHTML = rows
+        .map(
+          (row, pid) =>
+            `<tr><th scope="row">P${pid}</th>${row.map((value) => `<td>${value}</td>`).join('')}</tr>`
+        )
+        .join('');
+    };
+
+    const setStatus = (title, message, tone) => {
+      const status = document.getElementById('status');
+      status.dataset.tone = tone;
+      document.getElementById('status-title').textContent = title;
+      document.getElementById('status-message').textContent = message;
+    };
+
+    const render = () => {
+      const need = calculateNeed(state);
+      const result = isSafe(state);
+
+      document.getElementById('available').textContent = formatVector(state.available);
+      fillTable('max-table', state.max);
+      fillTable('allocation-table', state.allocation);
+      fillTable('need-table', need);
+      document.getElementById('sequence').textContent = result.safe
+        ? formatSequence(result.sequence)
+        : '没有安全序列';
+    };
+
+    const snapshot = () => cloneState(state);
+
+    const restore = (saved, message) => {
+      state = saved;
+      render();
+      setStatus('请求被回滚', message, 'danger');
+      document.getElementById('trace').textContent =
+        '试分配账本 → 调用安全性算法 → 一整轮 Finish 没有变化 → 恢复快照。真实 Available / Allocation / Need 已回到请求前。';
+    };
+
+    const requestResources = (pid, request) => {
+      const need = calculateNeed(state);
+      const saved = snapshot();
+
+      if (!leq(request, need[pid])) {
+        setStatus('请求非法', `P${pid} 请求 ${formatVector(request)} 超过它的 Need ${formatVector(need[pid])}。`, 'warning');
+        document.getElementById('trace').textContent =
+          '合法性检查失败：线程不能把请求包装成“我一定会少用资源”，请求向量不能超过已声明最大需求。';
+        return;
+      }
+
+      if (!leq(request, state.available)) {
+        setStatus('暂时等待', `P${pid} 请求 ${formatVector(request)}，但 Available 只有 ${formatVector(state.available)}。`, 'warning');
+        document.getElementById('trace').textContent =
+          '充足性检查失败：当前资源不足，请求不会修改账本，应放入等待队列并由资源释放事件唤醒。';
+        return;
+      }
+
+      const before = formatVector(state.available);
+      state.available = state.available.map((value, resource) => value - request[resource]);
+      state.allocation[pid] = state.allocation[pid].map((value, resource) => value + request[resource]);
+
+      const afterNeed = calculateNeed(state);
+      const result = isSafe(state);
+      const after = formatVector(state.available);
+
+      if (!result.safe) {
+        restore(
+          saved,
+          `P${pid} 请求 ${formatVector(request)} 虽然满足“当前可用”，但试分配后不存在安全序列。`
+        );
+        return;
+      }
+
+      render();
+      setStatus('请求批准', `P${pid} 请求 ${formatVector(request)} 的试分配结果安全。`, 'safe');
+      document.getElementById('trace').textContent =
+        `Available：${before} → ${after}\n` +
+        `Need[P${pid}]：${formatVector(afterNeed[pid])}\n` +
+        `安全序列：${formatSequence(result.sequence)}`;
+    };
+
+    const reset = () => {
+      state = cloneState(INITIAL);
+      render();
+      setStatus('初始状态安全', '有可用资源，并且存在一条能让所有进程完成的安全序列。', 'safe');
+      document.getElementById('trace').textContent = '点击“申请 P1”开始试分配。';
+    };
+
+    document.querySelectorAll('button[data-action]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const action = button.dataset.action;
+        if (action === 'safe') requestResources(1, [1, 0, 2]);
+        if (action === 'unsafe') requestResources(0, [0, 2, 0]);
+        if (action === 'illegal') requestResources(0, [8, 0, 0]);
+        if (action === 'reset') reset();
+      });
+    });
+
+    const syncTheme = () => {
+      try {
+        const parentTheme = window.parent.document.documentElement.dataset.theme;
+        if (parentTheme) document.documentElement.dataset.theme = parentTheme;
+      } catch {
+        // 独立打开演示页时使用浏览器默认配色。
+      }
+    };
+
+    syncTheme();
+    reset();
+  </script>
+</body>
+</html>

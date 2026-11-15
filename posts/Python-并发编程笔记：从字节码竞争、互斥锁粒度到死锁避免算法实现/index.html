@@ -1,0 +1,1077 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>深入字节码与 OS 调度看透 Python 并发与死锁 | AIBernard</title><meta name="author" content="AIBernard"><meta name="copyright" content="AIBernard"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="从一次丢数据的累加实验出发，沿着操作系统调度、CPython 字节码、互斥锁、死锁防治与银行家算法，建立 Python 并发编程的工程决策体系。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="深入字节码与 OS 调度看透 Python 并发与死锁">
+<meta property="og:url" content="https://aibernard.github.io/posts/Python-%E5%B9%B6%E5%8F%91%E7%BC%96%E7%A8%8B%E7%AC%94%E8%AE%B0%EF%BC%9A%E4%BB%8E%E5%AD%97%E8%8A%82%E7%A0%81%E7%AB%9E%E4%BA%89%E3%80%81%E4%BA%92%E6%96%A5%E9%94%81%E7%B2%92%E5%BA%A6%E5%88%B0%E6%AD%BB%E9%94%81%E9%81%BF%E5%85%8D%E7%AE%97%E6%B3%95%E5%AE%9E%E7%8E%B0/index.html">
+<meta property="og:site_name" content="AIBernard">
+<meta property="og:description" content="从一次丢数据的累加实验出发，沿着操作系统调度、CPython 字节码、互斥锁、死锁防治与银行家算法，建立 Python 并发编程的工程决策体系。">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://aibernard.github.io/img/covers/aurora.svg">
+<meta property="article:published_time" content="2026-11-10T05:44:45.000Z">
+<meta property="article:modified_time" content="2026-11-15T04:00:00.000Z">
+<meta property="article:author" content="AIBernard">
+<meta property="article:tag" content="Python">
+<meta property="article:tag" content="并发">
+<meta property="article:tag" content="多线程">
+<meta property="article:tag" content="GIL">
+<meta property="article:tag" content="死锁">
+<meta property="article:tag" content="银行家算法">
+<meta property="article:tag" content="asyncio">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://aibernard.github.io/img/covers/aurora.svg"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "深入字节码与 OS 调度看透 Python 并发与死锁",
+  "url": "https://aibernard.github.io/posts/Python-%E5%B9%B6%E5%8F%91%E7%BC%96%E7%A8%8B%E7%AC%94%E8%AE%B0%EF%BC%9A%E4%BB%8E%E5%AD%97%E8%8A%82%E7%A0%81%E7%AB%9E%E4%BA%89%E3%80%81%E4%BA%92%E6%96%A5%E9%94%81%E7%B2%92%E5%BA%A6%E5%88%B0%E6%AD%BB%E9%94%81%E9%81%BF%E5%85%8D%E7%AE%97%E6%B3%95%E5%AE%9E%E7%8E%B0/",
+  "image": "https://aibernard.github.io/img/covers/aurora.svg",
+  "datePublished": "2026-11-10T05:44:45.000Z",
+  "dateModified": "2026-11-15T04:00:00.000Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "AIBernard",
+      "url": "https://github.com/aibernard"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon.svg"><link rel="canonical" href="https://aibernard.github.io/posts/Python-%E5%B9%B6%E5%8F%91%E7%BC%96%E7%A8%8B%E7%AC%94%E8%AE%B0%EF%BC%9A%E4%BB%8E%E5%AD%97%E8%8A%82%E7%A0%81%E7%AB%9E%E4%BA%89%E3%80%81%E4%BA%92%E6%96%A5%E9%94%81%E7%B2%92%E5%BA%A6%E5%88%B0%E6%AD%BB%E9%94%81%E9%81%BF%E5%85%8D%E7%AE%97%E6%B3%95%E5%AE%9E%E7%8E%B0/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="stylesheet" href="/css/index.css?v=5.6.0"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.3.1/css/all.min.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.14/dist/fancybox/fancybox.min.css" media="print" onload="this.media='all'"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        const data = { value }
+
+        if (ttl != null) {
+          data.expiry = Date.now() + ttl * 86400000
+        }
+
+        localStorage.setItem(key, JSON.stringify(data))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return
+
+        try {
+          const data = JSON.parse(itemStr)
+
+          if (data.expiry && Date.now() > data.expiry) {
+            localStorage.removeItem(key)
+            return
+          }
+
+          return data.value
+        } catch {
+          localStorage.removeItem(key)
+        }
+      }
+    }
+
+    const scriptCache = new Map()
+    const cssCache = new Map()
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => {
+        if (scriptCache.has(url)) {
+          return scriptCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const script = document.createElement('script')
+
+          script.src = url
+          script.async = true
+
+          for (const key in attr) {
+            script.setAttribute(key, attr[key])
+          }
+
+          script.onload = resolve
+          script.onerror = reject
+
+          document.head.appendChild(script)
+        })
+
+        scriptCache.set(url, promise)
+
+        return promise
+      },
+      getCSS: (url, id) => {
+        if (cssCache.has(url)) {
+          return cssCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const link = document.createElement('link')
+
+          link.rel = 'stylesheet'
+          link.href = url
+
+          if (id) {
+            link.id = id
+          }
+
+          link.onload = resolve
+          link.onerror = reject
+
+          document.head.appendChild(link)
+        })
+
+        cssCache.set(url, promise)
+
+        return promise
+      },
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!false && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const metaThemeColor = document.querySelector('meta[name="theme-color"]')
+      const activateDarkMode = () => {
+        document.documentElement.dataset.theme = 'dark'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.dataset.theme = 'light'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const start = 18
+              const end = 6
+              const isNight =
+                start < end
+                    ? hour < start || hour >= end
+                    : hour >= start || hour < end
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', e => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.json","preload":true,"top_n_per_article":2,"unescape":false,"pagination":{"enable":true,"hitsPerPage":6},"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":500,"highlightFullpage":false,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'fancybox',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.13.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: true,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: '深入字节码与 OS 调度看透 Python 并发与死锁',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link rel="stylesheet" href="/css/custom.css"><meta name="generator" content="Hexo 7.3.0"></head><body><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/cover-fallback.svg'" alt="avatar"/ loading='lazy'></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">4</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">14</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">4</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-archive"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="not-top-img fixed" id="page-header"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">AIBernard</span></a><a class="nav-page-title" href="/"><span class="site-name">深入字节码与 OS 调度看透 Python 并发与死锁</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-archive"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav></header><main class="layout" id="content-inner"><div id="post"><div id="post-info"><h1 class="post-title">深入字节码与 OS 调度看透 Python 并发与死锁</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2026-11-10T05:44:45.000Z" title="发表于 2026-11-10 13:44:45">2026-11-10</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/Python/">Python</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">65k</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>3:38分钟</span></span></div></div></div><article class="container post-content" id="article-container"><div id="post-outdate-notice" data="{&quot;limitDay&quot;:365,&quot;messagePrev&quot;:&quot;最后更新于 &quot;,&quot;messageNext&quot;:&quot; 天前，文中的信息可能已经发生变化。&quot;,&quot;postUpdate&quot;:&quot;2026-11-15 12:00:00&quot;}" hidden></div><p>一个订单服务需要依次查询库存、调用支付网关、发送短信。如果所有工作都塞进一条执行流，线程会在网络等待时停住，后面的请求只能排队。很自然地，我们会想：</p>
+<blockquote>
+<p>能不能让程序“同时做几件事”？</p>
+</blockquote>
+<p>这个问题的答案并不是简单地在代码里多开几个 <code>Thread</code>。并发一旦进入程序，就会同时带来三个新问题：</p>
+<ol>
+<li>操作系统如何安排多个执行流？</li>
+<li>多个执行流共享数据时，如何保证结果正确？</li>
+<li>为了避免竞争而加锁之后，多把锁又如何避免彼此等待？</li>
+</ol>
+<p>本文沿着一条连续的追问链展开：先建立并发与并行的坐标系，再创建线程；从共享全局变量制造一次数据错误，深入 CPython 字节码解释原因；随后用互斥锁恢复原子性，分析锁粒度，再进入双锁死锁和银行家算法；最后跳出线程，比较多进程与协程的适用边界。</p>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart TD
+    A[&quot;单执行流被 I&#x2F;O 阻塞&quot;] --&gt; B[&quot;并发 vs 并行&lt;br&#x2F;&gt;进程 vs 线程&quot;]
+    B --&gt; C[&quot;线程创建与 start()&lt;br&#x2F;&gt;进入内核&quot;]
+    C --&gt; D[&quot;共享内存&lt;br&#x2F;&gt;10 万次自增丢数据&quot;]
+    D --&gt; E[&quot;GIL 与字节码&lt;br&#x2F;&gt;加载—计算—写回&quot;]
+    E --&gt; F[&quot;互斥锁&lt;br&#x2F;&gt;保护临界区与锁粒度&quot;]
+    F --&gt; G[&quot;双锁 AB-BA&lt;br&#x2F;&gt;死锁危机&quot;]
+    G --&gt; H[&quot;工程预防：锁排序&#x2F;超时&lt;br&#x2F;&gt;理论避免：银行家算法&quot;]
+    H --&gt; I[&quot;多进程绕过 GIL&lt;br&#x2F;&gt;协程削减 I&#x2F;O 调度成本&quot;]
+  </pre></div>
+
+<p>先记住贯穿全文的一句话：</p>
+<blockquote>
+<p><strong>并发不是“自动变快”，而是用调度、共享和同步规则，换取吞吐量、响应性或资源利用率。</strong></p>
+</blockquote>
+<h2 id="1-并发到底解决了什么"><a href="#1-并发到底解决了什么" class="headerlink" title="1. 并发到底解决了什么"></a>1. 并发到底解决了什么</h2><h3 id="1-1-从-I-O-空转到并发与并行"><a href="#1-1-从-I-O-空转到并发与并行" class="headerlink" title="1.1 从 I&#x2F;O 空转到并发与并行"></a>1.1 从 I&#x2F;O 空转到并发与并行</h3><p>假设一个脚本下载 20 个远程文件。每次请求需要 200 ms，其中 CPU 真正处理数据只有 5 ms，其余时间都在等待网络。顺序执行时，线程向内核发起 I&#x2F;O 后进入阻塞态，CPU 无法让同一条执行流继续算下一个文件。</p>
+<p>操作系统可以通过时间片轮转（Time Slicing）运行其他任务：任务 A 等待网络时，调度器切换到任务 B；A 的数据到达后，再把 A 放回可运行队列。宏观上像“同时进行”，微观上仍然只有一个任务占用当前 CPU 核。</p>
+<p>因此需要严格区分两个词：</p>
+<ul>
+<li><strong>并发（Concurrency）</strong>：多个任务在重叠的时间段内推进，单核也能通过交替执行实现。</li>
+<li><strong>并行（Parallelism）</strong>：多个任务在同一物理时刻分别占用多个 CPU 核心执行。</li>
+</ul>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart LR
+    subgraph S[&quot;单核并发：交替推进&quot;]
+        direction LR
+        SA[&quot;任务 A&quot;] --&gt; SB[&quot;任务 B&quot;] --&gt; SC[&quot;任务 A&quot;] --&gt; SD[&quot;任务 B&quot;]
+    end
+    subgraph P[&quot;双核并行：物理同时&quot;]
+        direction TB
+        P0[&quot;Core 0：任务 A ━━━━━▶&quot;]
+        P1[&quot;Core 1：任务 B ━━━━━▶&quot;]
+    end
+  </pre></div>
+
+<p>这张图解释了一个常见误区：在 Python 中创建 8 个线程，不代表 8 个 CPU 核会同时执行 Python 字节码。线程 CPU 密集型任务的真实并行度还受解释器实现和 GIL 限制；I&#x2F;O 密集型任务则可以在等待期间调度其他线程。</p>
+<p>所以，多任务的第一层价值不是“所有任务都更快”，而是<strong>不把 CPU 浪费在可等待事件上</strong>。下一层问题随之出现：多任务应该交给独立进程，还是同一进程内的线程？</p>
+<h3 id="1-2-进程与线程：独立地址空间和共享堆的边界"><a href="#1-2-进程与线程：独立地址空间和共享堆的边界" class="headerlink" title="1.2 进程与线程：独立地址空间和共享堆的边界"></a>1.2 进程与线程：独立地址空间和共享堆的边界</h3><p>进程是操作系统分配资源的基本单位。每个进程有自己的虚拟地址空间和页表，一个进程不能直接解引用另一个进程的普通指针。线程是 CPU 调度的基本单位，同一进程中的线程共享大部分内存资源。</p>
+<table>
+<thead>
+<tr>
+<th>资源或状态</th>
+<th>进程内各线程</th>
+<th>两个独立进程</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>代码段</td>
+<td>共享</td>
+<td>各自映射</td>
+</tr>
+<tr>
+<td>全局变量、模块状态</td>
+<td>共享</td>
+<td>各自一份</td>
+</tr>
+<tr>
+<td>堆对象</td>
+<td>共享</td>
+<td>不直接共享</td>
+</tr>
+<tr>
+<td>栈帧、寄存器、程序计数器</td>
+<td>每个线程独享</td>
+<td>各自独享</td>
+</tr>
+<tr>
+<td>页表与虚拟地址空间</td>
+<td>同一进程内共享</td>
+<td>相互隔离</td>
+</tr>
+<tr>
+<td>通信方式</td>
+<td>直接访问共享对象</td>
+<td>IPC、队列、共享内存等</td>
+</tr>
+<tr>
+<td>创建与切换成本</td>
+<td>通常较低</td>
+<td>通常较高</td>
+</tr>
+</tbody></table>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart TB
+    Process[&quot;进程：独立虚拟地址空间&quot;]
+    Process --&gt; Shared[&quot;共享：代码段 &#x2F; 数据段 &#x2F; 堆对象&quot;]
+    Process --&gt; T1[&quot;线程 1&lt;br&#x2F;&gt;私有栈 + 寄存器 + PC&quot;]
+    Process --&gt; T2[&quot;线程 2&lt;br&#x2F;&gt;私有栈 + 寄存器 + PC&quot;]
+    Process --&gt; T3[&quot;线程 3&lt;br&#x2F;&gt;私有栈 + 寄存器 + PC&quot;]
+    T1 -. 直接读写 .-&gt; Shared
+    T2 -. 直接读写 .-&gt; Shared
+    T3 -. 直接读写 .-&gt; Shared
+  </pre></div>
+
+<p>线程间通信之所以便宜，是因为一个线程把列表放进堆里，另一个线程拿到的是同一对象的引用，不必序列化后跨越进程边界。但“便宜”也意味着没有硬件页表隔离来兜底：两个线程同时修改一个 <code>dict</code>、列表或全局整数，可能互相覆盖。</p>
+<p>这就是后文的冲突来源。记住这条结论：</p>
+<blockquote>
+<p><strong>共享让通信变便宜，也让正确性从操作系统自动隔离变成了程序员必须主动维护的不变量。</strong></p>
+</blockquote>
+<h2 id="2-从-API-到内核：Python-线程是怎么跑起来的"><a href="#2-从-API-到内核：Python-线程是怎么跑起来的" class="headerlink" title="2. 从 API 到内核：Python 线程是怎么跑起来的"></a>2. 从 API 到内核：Python 线程是怎么跑起来的</h2><h3 id="2-1-两种线程写法，以及为什么必须-join"><a href="#2-1-两种线程写法，以及为什么必须-join" class="headerlink" title="2.1 两种线程写法，以及为什么必须 join()"></a>2.1 两种线程写法，以及为什么必须 <code>join()</code></h3><p>线程最直接的创建方式是传入一个可调用对象：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br></pre></td><td class="code"><pre><code class="hljs python"><span class="hljs-keyword">import</span> threading<br><span class="hljs-keyword">import</span> time<br><br><br><span class="hljs-keyword">def</span> <span class="hljs-title function_">download</span>(<span class="hljs-params">name: <span class="hljs-built_in">str</span></span>) -&gt; <span class="hljs-literal">None</span>:<br>    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;<span class="hljs-subst">&#123;name&#125;</span>: start&quot;</span>)<br>    time.sleep(<span class="hljs-number">0.2</span>)  <span class="hljs-comment"># 模拟网络 I/O</span><br>    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;<span class="hljs-subst">&#123;name&#125;</span>: done&quot;</span>)<br><br><br>threads = [<br>    threading.Thread(target=download, args=(<span class="hljs-string">f&quot;file-<span class="hljs-subst">&#123;i&#125;</span>&quot;</span>,), name=<span class="hljs-string">f&quot;worker-<span class="hljs-subst">&#123;i&#125;</span>&quot;</span>)<br>    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">3</span>)<br>]<br><br><span class="hljs-keyword">for</span> thread <span class="hljs-keyword">in</span> threads:<br>    thread.start()<br><br><span class="hljs-keyword">for</span> thread <span class="hljs-keyword">in</span> threads:<br>    thread.join()<br><br><span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;main: all workers finished&quot;</span>)<br></code></pre></td></tr></table></figure>
+
+<p>如果业务逻辑需要封装自己的状态，也可以继承 <code>threading.Thread</code> 并实现 <code>run()</code>：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br></pre></td><td class="code"><pre><code class="hljs python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">DownloadThread</span>(threading.Thread):<br>    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, url: <span class="hljs-built_in">str</span></span>) -&gt; <span class="hljs-literal">None</span>:<br>        <span class="hljs-built_in">super</span>().__init__(name=<span class="hljs-string">f&quot;download-<span class="hljs-subst">&#123;url&#125;</span>&quot;</span>)<br>        <span class="hljs-variable language_">self</span>.url = url<br><br>    <span class="hljs-keyword">def</span> <span class="hljs-title function_">run</span>(<span class="hljs-params">self</span>) -&gt; <span class="hljs-literal">None</span>:<br>        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;GET <span class="hljs-subst">&#123;self.url&#125;</span>&quot;</span>)<br><br><br>worker = DownloadThread(<span class="hljs-string">&quot;https://example.com/report.csv&quot;</span>)<br>worker.start()<br>worker.join()<br></code></pre></td></tr></table></figure>
+
+<p><code>start()</code> 负责启动新执行流，<code>run()</code> 是新线程真正执行的入口。不要自己直接调用 <code>run()</code>，否则它只会在当前线程中当普通函数执行，完全不会创建新线程。</p>
+<p><code>join()</code> 的意思是“调用者等待目标线程结束”，并不负责启动线程。常见错误写法是启动第一个后立刻 <code>join()</code>，再启动第二个：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><code class="hljs python"><span class="hljs-keyword">for</span> thread <span class="hljs-keyword">in</span> threads:<br>    thread.start()<br>    thread.join()  <span class="hljs-comment"># 错误：这里把并发变成了串行</span><br></code></pre></td></tr></table></figure>
+
+<p>正确顺序是先启动全部线程，再统一汇聚。工程中也不应使用 <code>time.sleep(3)</code> 猜子线程是否跑完：网络抖动、机器负载都会让“3 秒应该够了”失效。<code>join()</code>、<code>Future.result()</code> 或任务队列的完成事件才是可验证的结束信号。</p>
+<h3 id="2-2-为什么-Thread-不创建线程，start-才创建"><a href="#2-2-为什么-Thread-不创建线程，start-才创建" class="headerlink" title="2.2 为什么 Thread() 不创建线程，start() 才创建"></a>2.2 为什么 <code>Thread()</code> 不创建线程，<code>start()</code> 才创建</h3><p><code>threading.Thread(...)</code> 首先只是在 Python 堆中构造一个普通 <code>Thread</code> 对象。构造函数会保存 <code>target</code>、<code>args</code>、<code>name</code>、<code>daemon</code> 等属性，并初始化同步事件和内部状态。此时还没有向操作系统申请新的执行实体。</p>
+<p>简化后的源码流程可以这样理解：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br></pre></td><td class="code"><pre><code class="hljs python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">Thread</span>:<br>    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, *, target=<span class="hljs-literal">None</span>, args=(<span class="hljs-params"></span>), name=<span class="hljs-literal">None</span></span>):<br>        <span class="hljs-variable language_">self</span>._target = target<br>        <span class="hljs-variable language_">self</span>._args = args<br>        <span class="hljs-variable language_">self</span>._name = name<br>        <span class="hljs-variable language_">self</span>._started = Event()<br>        <span class="hljs-variable language_">self</span>._tstate_lock = <span class="hljs-literal">None</span><br><br>    <span class="hljs-keyword">def</span> <span class="hljs-title function_">start</span>(<span class="hljs-params">self</span>):<br>        <span class="hljs-keyword">with</span> <span class="hljs-variable language_">self</span>._started._cond:<br>            <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>._started.is_set():<br>                <span class="hljs-keyword">raise</span> RuntimeError(<span class="hljs-string">&quot;threads can only be started once&quot;</span>)<br>            <span class="hljs-variable language_">self</span>._started.<span class="hljs-built_in">set</span>()<br><br>        <span class="hljs-comment"># 真实 CPython 会进入 _bootstrap，再调用底层 C 扩展</span><br>        _thread.start_new_thread(<span class="hljs-variable language_">self</span>._bootstrap, ())<br></code></pre></td></tr></table></figure>
+
+<p><code>start()</code> 最终调用 CPython 的 <code>_thread.start_new_thread()</code>。在主流 CPython 构建中，它会创建真实操作系统线程，通常经过 <code>pthread_create()</code>；Glibc 等 Linux 运行库内部再利用 <code>clone</code> 一类系统调用分配内核调度实体和线程控制块（TCB）。新线程随后进入 <code>_bootstrap_inner()</code>，最终回调 <code>self.run()</code>。</p>
+<p>因此可以把整个时间线写成：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><code class="hljs text">Thread(...)  →  创建 Python 对象，登记任务参数<br>start()      →  Python 状态切换 → _thread.start_new_thread()<br>             →  OS 线程创建（pthread/TCB）<br>             →  新线程执行 _bootstrap()<br>             →  调用 run() → target(args)<br></code></pre></td></tr></table></figure>
+
+<p>这也意味着一个 <code>Thread</code> 实例通常只能 <code>start()</code> 一次。线程结束后不能把同一个对象再次“点火”；需要重跑任务时，应创建新对象或改用线程池复用工作线程。</p>
+<p>现在线程已经能跑了。最诱人的下一步，是让它们直接读写同一个全局变量。</p>
+<h2 id="3-第一个冲突：共享内存"><a href="#3-第一个冲突：共享内存" class="headerlink" title="3. 第一个冲突：共享内存"></a>3. 第一个冲突：共享内存</h2><h3 id="3-1-共享全局变量与可变对象引用"><a href="#3-1-共享全局变量与可变对象引用" class="headerlink" title="3.1 共享全局变量与可变对象引用"></a>3.1 共享全局变量与可变对象引用</h3><p>线程可以直接读取模块级全局变量；要赋值修改，需要在函数内声明 <code>global</code>：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br></pre></td><td class="code"><pre><code class="hljs python"><span class="hljs-keyword">import</span> threading<br><br>g_num = <span class="hljs-number">0</span><br>g_nums = [<span class="hljs-number">11</span>, <span class="hljs-number">22</span>]<br><br><br><span class="hljs-keyword">def</span> <span class="hljs-title function_">update_shared_state</span>() -&gt; <span class="hljs-literal">None</span>:<br>    <span class="hljs-keyword">global</span> g_num<br>    g_num += <span class="hljs-number">1</span><br>    g_nums.append(<span class="hljs-number">33</span>)<br><br><br>worker = threading.Thread(target=update_shared_state)<br>worker.start()<br>worker.join()<br><br><span class="hljs-built_in">print</span>(g_num)    <span class="hljs-comment"># 1</span><br><span class="hljs-built_in">print</span>(g_nums)   <span class="hljs-comment"># [11, 22, 33]</span><br></code></pre></td></tr></table></figure>
+
+<p>可变对象也可以作为参数传入。传入列表时，传的是对象引用，所以线程对列表的原地修改会被主线程看到：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><code class="hljs python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">append_ready</span>(<span class="hljs-params">ready: <span class="hljs-built_in">list</span>[<span class="hljs-built_in">str</span>]</span>) -&gt; <span class="hljs-literal">None</span>:<br>    ready.append(<span class="hljs-string">&quot;worker-ready&quot;</span>)<br><br><br>ready = []<br>worker = threading.Thread(target=append_ready, args=(ready,))<br>worker.start()<br>worker.join()<br><span class="hljs-built_in">print</span>(ready)  <span class="hljs-comment"># [&#x27;worker-ready&#x27;]</span><br></code></pre></td></tr></table></figure>
+
+<p><code>args=(ready,)</code> 末尾的逗号不能省略。<code>(ready)</code> 只是带括号的表达式，<code>(ready,)</code> 才是一个单元素元组；如果传成 <code>args=ready</code>，<code>Thread</code> 还会把列表本身当作参数序列展开。</p>
+<h3 id="3-2-10-万次自增为什么丢数据"><a href="#3-2-10-万次自增为什么丢数据" class="headerlink" title="3.2 10 万次自增为什么丢数据"></a>3.2 10 万次自增为什么丢数据</h3><p>现在让两个线程各把同一个计数器加 100,000 次。直觉答案应该是 200,000：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br></pre></td><td class="code"><pre><code class="hljs python"><span class="hljs-keyword">import</span> threading<br><span class="hljs-keyword">import</span> time<br><br>counter = <span class="hljs-number">0</span><br>ITERATIONS = <span class="hljs-number">100_000</span><br><br><br><span class="hljs-keyword">def</span> <span class="hljs-title function_">increment_with_checkpoint</span>() -&gt; <span class="hljs-literal">None</span>:<br>    <span class="hljs-keyword">global</span> counter<br>    <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(ITERATIONS):<br>        value = counter       <span class="hljs-comment"># 1. 读取旧值</span><br>        time.sleep(<span class="hljs-number">0</span>)         <span class="hljs-comment"># 2. 放大切换窗口</span><br>        counter = value + <span class="hljs-number">1</span>   <span class="hljs-comment"># 3. 写回新值</span><br><br><br>threads = [<br>    threading.Thread(target=increment_with_checkpoint),<br>    threading.Thread(target=increment_with_checkpoint),<br>]<br><br><span class="hljs-keyword">for</span> thread <span class="hljs-keyword">in</span> threads:<br>    thread.start()<br><span class="hljs-keyword">for</span> thread <span class="hljs-keyword">in</span> threads:<br>    thread.join()<br><br><span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;expected=<span class="hljs-subst">&#123;ITERATIONS * <span class="hljs-number">2</span>&#125;</span>, actual=<span class="hljs-subst">&#123;counter&#125;</span>&quot;</span>)<br></code></pre></td></tr></table></figure>
+
+<p>本机一次运行输出：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><code class="hljs text">expected=200000, actual=100015<br></code></pre></td></tr></table></figure>
+
+<p>实际数字会随机器和调度变化，但关键现象是 <code>actual &lt; 200000</code>。<code>time.sleep(0)</code> 只是把原本很短的交错窗口放大，方便稳定观察；它不是在暗示生产代码里只有调用 <code>sleep()</code> 才会出问题。</p>
+<p>也可以直接测试 <code>g_num += 1</code>。在较新的 CPython 上，这个循环有时能完整跑完，甚至连续多次得到正确结果。这不是安全证明，而是“错误依赖时序”：负载、解释器版本、时间片和线程启动顺序都可能改变结果。并发 bug 最危险的地方，恰恰是你无法用“今天没复现”证明代码正确。</p>
+<h3 id="3-3-高潮：GIL-为什么挡不住数据覆盖"><a href="#3-3-高潮：GIL-为什么挡不住数据覆盖" class="headerlink" title="3.3 高潮：GIL 为什么挡不住数据覆盖"></a>3.3 高潮：GIL 为什么挡不住数据覆盖</h3><p>先看 CPython 在执行 <code>g_num += 1</code> 时到底做了什么。定义函数并反汇编：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><code class="hljs python"><span class="hljs-keyword">import</span> dis<br><br>g_num = <span class="hljs-number">0</span><br><br><br><span class="hljs-keyword">def</span> <span class="hljs-title function_">add_one</span>() -&gt; <span class="hljs-literal">None</span>:<br>    <span class="hljs-keyword">global</span> g_num<br>    g_num += <span class="hljs-number">1</span><br><br><br>dis.dis(add_one)<br></code></pre></td></tr></table></figure>
+
+<p>Python 3.15 本机的核心输出：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><code class="hljs text">LOAD_GLOBAL      0 (g_num)<br>LOAD_SMALL_INT   1<br>BINARY_OP       13 (+=)<br>STORE_GLOBAL     0 (g_num)<br></code></pre></td></tr></table></figure>
+
+<p>在其他 CPython 版本中，常量加载或返回指令会略有不同，但语义始终包含四个阶段：</p>
+<ol>
+<li><code>LOAD</code>：按名字读取当前值 <code>0</code>，压入线程私有的求值栈；</li>
+<li><code>LOAD_CONST</code>：加载常量 <code>1</code>；</li>
+<li><code>BINARY_OP</code>：计算 <code>0 + 1</code>；</li>
+<li><code>STORE</code>：把结果写回全局变量。</li>
+</ol>
+<p>一个 Python 源代码行不是一个不可分割的原子操作。GIL 保证的是“同一进程同一时刻通常只有一个线程执行 Python 字节码”，并没有规定“一个 <code>+=</code> 的四条字节码之间不能换人”。默认切换间隔可这样查看：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><code class="hljs python"><span class="hljs-keyword">import</span> sys<br><br><span class="hljs-built_in">print</span>(sys.getswitchinterval())  <span class="hljs-comment"># 通常为 0.005，即约 5 ms</span><br></code></pre></td></tr></table></figure>
+
+<p>当前线程运行一段时间、进行阻塞 I&#x2F;O、调用 <code>time.sleep()</code> 等操作时，解释器有机会释放 GIL。另一个线程获得 GIL 后就可以继续写同一个全局变量。</p>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    sequenceDiagram
+    autonumber
+    participant M as 全局内存 g_num
+    participant T1 as 线程 T1
+    participant G as CPython GIL
+    participant T2 as 线程 T2
+    T1-&gt;&gt;M: LOAD_GLOBAL，读到 0
+    Note over T1: 0 暂存在 T1 私有求值栈
+    T1--&gt;&gt;G: 到达切换窗口，释放 GIL
+    G--&gt;&gt;T2: T2 获得 GIL
+    T2-&gt;&gt;M: 读取 0，计算 1，STORE_GLOBAL
+    Note over M: 内存现在是 1
+    G--&gt;&gt;T1: T1 重新获得 GIL
+    T1-&gt;&gt;T1: 使用旧栈值计算 0 + 1
+    T1-&gt;&gt;M: STORE_GLOBAL 写回 1
+    Note over M: T2 的更新被覆盖，仍然是 1
+  </pre></div>
+
+<p>更准确地说，这个时序图展示的是“读—算—写”非原子组合；切换发生在字节码之间还是某个显式阻塞点并不改变结论。GIL 保护解释器内部状态和引用计数的一致性，但不会替你保护业务层的复合不变量。</p>
+<p>还有一个当代补充：CPython 3.13 起已有实验性的 free-threaded 构建，未来也可能让“没有 GIL”变得常见。但无论有没有 GIL，跨线程的复合读写照样需要同步。不要把可移植程序的正确性建立在某个解释器的全局锁上。</p>
+<details>
+<summary>先停 20 秒：既然只用一把锁能解决，为什么还会有人写错？</summary>
+
+<p>因为锁保护的是“同一段协议”，不是某个变量天生带盾。只要有一次读取或写入绕过了锁，临界区就已经被破坏。后文会把这一点落到代码结构上。</p>
+</details>
+
+<h2 id="4-解决第一个冲突：用互斥锁保障原子性"><a href="#4-解决第一个冲突：用互斥锁保障原子性" class="headerlink" title="4. 解决第一个冲突：用互斥锁保障原子性"></a>4. 解决第一个冲突：用互斥锁保障原子性</h2><h3 id="4-1-同步与临界区：按顺序访问共享资源"><a href="#4-1-同步与临界区：按顺序访问共享资源" class="headerlink" title="4.1 同步与临界区：按顺序访问共享资源"></a>4.1 同步与临界区：按顺序访问共享资源</h3><p>线程同步（Synchronization）不是“所有线程动作完全一致地同时发生”，而是让多个执行流按照约定的先后次序协同访问共享资源。被竞争访问的那段代码叫作<strong>临界区（Critical Section）</strong>。</p>
+<p>互斥锁（Mutex）有两个核心状态：未锁定和已锁定。线程调用 <code>acquire()</code> 时：</p>
+<ul>
+<li>如果锁空闲，原子地获得锁并继续执行；</li>
+<li>如果锁已被其他线程持有，线程进入阻塞等待队列，释放 CPU；</li>
+<li>持有者调用 <code>release()</code> 后，等待线程才有机会再次竞争。</li>
+</ul>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    stateDiagram-v2
+    [*] --&gt; Running
+    Running --&gt; Critical: acquire 成功
+    Critical --&gt; Running: release
+    Running --&gt; Blocked: acquire 时锁被占用
+    Blocked --&gt; Ready: 锁释放，进入可运行队列
+    Ready --&gt; Running: 调度器选中
+  </pre></div>
+
+<p>锁通常不承诺严格的先来先得。操作系统和 Python 运行时只保证互斥，调度顺序仍可能受线程优先级、负载和实现细节影响。业务协议不应依赖“谁先等谁先拿”。</p>
+<h3 id="4-2-从手动-acquire-到-with-mutex"><a href="#4-2-从手动-acquire-到-with-mutex" class="headerlink" title="4.2 从手动 acquire() 到 with mutex"></a>4.2 从手动 <code>acquire()</code> 到 <code>with mutex</code></h3><p>把刚才的自增改写成锁保护版本：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br></pre></td><td class="code"><pre><code class="hljs python"><span class="hljs-keyword">import</span> threading<br><span class="hljs-keyword">import</span> time<br><br>counter = <span class="hljs-number">0</span><br>ITERATIONS = <span class="hljs-number">100_000</span><br>mutex = threading.Lock()<br><br><br><span class="hljs-keyword">def</span> <span class="hljs-title function_">safe_increment</span>() -&gt; <span class="hljs-literal">None</span>:<br>    <span class="hljs-keyword">global</span> counter<br>    <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(ITERATIONS):<br>        <span class="hljs-keyword">with</span> mutex:<br>            value = counter<br>            time.sleep(<span class="hljs-number">0</span>)<br>            counter = value + <span class="hljs-number">1</span><br><br><br>threads = [<br>    threading.Thread(target=safe_increment),<br>    threading.Thread(target=safe_increment),<br>]<br><br><span class="hljs-keyword">for</span> thread <span class="hljs-keyword">in</span> threads:<br>    thread.start()<br><span class="hljs-keyword">for</span> thread <span class="hljs-keyword">in</span> threads:<br>    thread.join()<br><br><span class="hljs-built_in">print</span>(counter)  <span class="hljs-comment"># 200000</span><br></code></pre></td></tr></table></figure>
+
+<p>手动写法看起来也能工作：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><code class="hljs python">mutex.acquire()<br>counter += <span class="hljs-number">1</span><br>mutex.release()<br></code></pre></td></tr></table></figure>
+
+<p>但如果临界区内抛出异常，后面的 <code>release()</code> 就被跳过，锁会永久保持占用。其他线程随后都在 <code>acquire()</code> 上等待，表现为程序“假死”。如果一定要手动管理，至少使用 <code>try/finally</code>：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><code class="hljs python">mutex.acquire()<br><span class="hljs-keyword">try</span>:<br>    update_shared_state()<br><span class="hljs-keyword">finally</span>:<br>    mutex.release()  <span class="hljs-comment"># 无论是否异常都尝试释放</span><br></code></pre></td></tr></table></figure>
+
+<p>更推荐直接使用 <code>with mutex:</code>。它依赖上下文管理器：进入时加锁，离开时无论正常返回还是抛出异常都释放锁，思路上与 C++ 的 <code>std::lock_guard</code> 类似。锁的所有权范围越清楚，越不容易出现漏解锁。</p>
+<h3 id="4-3-锁放循环外还是循环内：同样的结果，完全不同的代价"><a href="#4-3-锁放循环外还是循环内：同样的结果，完全不同的代价" class="headerlink" title="4.3 锁放循环外还是循环内：同样的结果，完全不同的代价"></a>4.3 锁放循环外还是循环内：同样的结果，完全不同的代价</h3><p>一个常被忽略的问题是：把锁放在 <code>for</code> 循环外还是循环内，结果一样吗？</p>
+<p><strong>计算结果的答案是完全一样。</strong> 只要每次 <code>counter += 1</code> 都在同一把锁内，两个线程各做 100,000 次，最终都是 200,000。两种写法的主要差别不在正确性，而在锁粒度、并发度和吞吐量。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br></pre></td><td class="code"><pre><code class="hljs python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">coarse_grained</span>() -&gt; <span class="hljs-literal">None</span>:<br>    <span class="hljs-keyword">global</span> counter<br>    <span class="hljs-keyword">with</span> mutex:<br>        <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(ITERATIONS):<br>            counter += <span class="hljs-number">1</span><br><br><br><span class="hljs-keyword">def</span> <span class="hljs-title function_">fine_grained</span>() -&gt; <span class="hljs-literal">None</span>:<br>    <span class="hljs-keyword">global</span> counter<br>    <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(ITERATIONS):<br>        <span class="hljs-keyword">with</span> mutex:<br>            counter += <span class="hljs-number">1</span><br></code></pre></td></tr></table></figure>
+
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>锁在循环外（粗粒度）</th>
+<th>锁在循环内（细粒度）</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>最终结果</td>
+<td>正确</td>
+<td>正确</td>
+</tr>
+<tr>
+<td>加解锁次数</td>
+<td>每个线程 1 次</td>
+<td>总计 200,000 次进入&#x2F;退出</td>
+</tr>
+<tr>
+<td>线程交替</td>
+<td>一个线程几乎独占整个循环</td>
+<td>每次加一都有机会换线程</td>
+</tr>
+<tr>
+<td>锁开销</td>
+<td>很低</td>
+<td>每次循环都承担调用和竞争成本</td>
+</tr>
+<tr>
+<td>实际并发</td>
+<td>这段任务退化为串行</td>
+<td>临界区变短，但锁调用频繁</td>
+</tr>
+<tr>
+<td>适用场景</td>
+<td>一段短小的完整事务，必须整体完成</td>
+<td>临界区极短、竞争较低，且有其他真实工作可交错</td>
+</tr>
+</tbody></table>
+<p>本机用两个线程各循环 100,000 次做一次不计严谨统计的观察：粗粒度约 <code>7.2 ms</code>，细粒度约 <code>13.5 ms</code>。具体数字没有跨机器意义，趋势很明确：锁把一个复合操作变成串行点，而过细的锁又在每轮重复支付同步成本。</p>
+<p>这就是系统设计里的基本权衡：<strong>锁粒度过粗伤并发，过细伤吞吐</strong>。真正应该问的不是“锁放在哪一行”，而是：</p>
+<ol>
+<li>这段操作必须保持为不可分割的业务事务吗？</li>
+<li>临界区里有没有网络、磁盘、日志 I&#x2F;O 等慢操作？</li>
+<li>如果减小锁，是否只是把一次锁开销换成多次锁开销，却没有增加有效并行？</li>
+</ol>
+<p>一个重要的工程提醒是：为了让两个线程“更平均地交替”，不要在持有锁时调用慢 I&#x2F;O。锁应该保护状态变更，而不是保护对整个外部世界的等待。</p>
+<details>
+<summary>互动判断：把 `time.sleep(1)` 放进 `with mutex:`，会得到什么？</summary>
+
+<p>它会保证线程安全，却会严重降低吞吐量。因为所有等待 I&#x2F;O 的线程都被堵在锁外，原本可以并行等待的工作被强制串行化。常见做法是先在锁外完成 I&#x2F;O，再把结果的提交放进短临界区。</p>
+</details>
+
+<h2 id="5-第二个冲突：一把锁变成两把锁"><a href="#5-第二个冲突：一把锁变成两把锁" class="headerlink" title="5. 第二个冲突：一把锁变成两把锁"></a>5. 第二个冲突：一把锁变成两把锁</h2><h3 id="5-1-AB-BA-死锁现场与四个必要条件"><a href="#5-1-AB-BA-死锁现场与四个必要条件" class="headerlink" title="5.1 AB-BA 死锁现场与四个必要条件"></a>5.1 AB-BA 死锁现场与四个必要条件</h3><p>单把锁解决了计数器竞争，真实系统却经常要同时修改两个对象。例如转账需要同时锁定转出账户 A 和转入账户 B。如果两个线程以相反顺序申请锁，就可能形成交叉等待。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br></pre></td><td class="code"><pre><code class="hljs python"><span class="hljs-keyword">import</span> threading<br><span class="hljs-keyword">import</span> time<br><br>mutex_a = threading.Lock()<br>mutex_b = threading.Lock()<br><br><br><span class="hljs-keyword">def</span> <span class="hljs-title function_">move_a_to_b</span>() -&gt; <span class="hljs-literal">None</span>:<br>    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;A→B: acquire A&quot;</span>)<br>    mutex_a.acquire()<br>    time.sleep(<span class="hljs-number">0.1</span>)<br>    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;A→B: wait for B&quot;</span>)<br>    mutex_b.acquire()<br><br><br><span class="hljs-keyword">def</span> <span class="hljs-title function_">move_b_to_a</span>() -&gt; <span class="hljs-literal">None</span>:<br>    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;B→A: acquire B&quot;</span>)<br>    mutex_b.acquire()<br>    time.sleep(<span class="hljs-number">0.1</span>)<br>    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;B→A: wait for A&quot;</span>)<br>    mutex_a.acquire()<br><br><br>threads = [<br>    threading.Thread(target=move_a_to_b, daemon=<span class="hljs-literal">True</span>),<br>    threading.Thread(target=move_b_to_a, daemon=<span class="hljs-literal">True</span>),<br>]<br><br><span class="hljs-keyword">for</span> thread <span class="hljs-keyword">in</span> threads:<br>    thread.start()<br><span class="hljs-keyword">for</span> thread <span class="hljs-keyword">in</span> threads:<br>    thread.join(timeout=<span class="hljs-number">0.5</span>)<br><br><span class="hljs-built_in">print</span>(<span class="hljs-built_in">all</span>(thread.is_alive() <span class="hljs-keyword">for</span> thread <span class="hljs-keyword">in</span> threads))  <span class="hljs-comment"># True：两个线程都在等待</span><br></code></pre></td></tr></table></figure>
+
+<p>终端通常停在两个“开始等待”的位置，随后永远不会继续。<code>daemon=True</code> 和 <code>join(timeout=...)</code> 只是为了让演示进程能退出，不代表业务代码应该接受永久等待。</p>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart LR
+    T1[&quot;线程 1&quot;] --&gt;|持有| A[&quot;锁 A&quot;]
+    T1 --&gt;|等待| B[&quot;锁 B&quot;]
+    T2[&quot;线程 2&quot;] --&gt;|持有| B
+    T2 --&gt;|等待| A
+  </pre></div>
+
+<p>操作系统教材总结了死锁的四个必要条件，必须同时满足才可能发生：</p>
+<ol>
+<li><strong>互斥</strong>：资源一次只能被一个执行者占用；</li>
+<li><strong>占有且等待</strong>：持有已获得资源，同时等待其他资源；</li>
+<li><strong>不可抢占</strong>：资源不能被强制从持有者手中夺走；</li>
+<li><strong>循环等待</strong>：存在一个资源等待环路。</li>
+</ol>
+<p>工程并不需要为了“消灭全部四个条件”而彻底取消锁。常见策略是只破坏其中一个或两个：固定资源顺序破坏循环等待，超时回滚减少无限期占有和等待，减少锁嵌套以缩小环路的可能。</p>
+<h3 id="5-2-第一道防线：固定加锁顺序与超时退避"><a href="#5-2-第一道防线：固定加锁顺序与超时退避" class="headerlink" title="5.2 第一道防线：固定加锁顺序与超时退避"></a>5.2 第一道防线：固定加锁顺序与超时退避</h3><p>最稳定、最容易评审的工程方案是<strong>全局一致的锁排序</strong>。把资源赋予稳定编号，所有线程都以同一顺序申请：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br></pre></td><td class="code"><pre><code class="hljs python"><span class="hljs-keyword">from</span> dataclasses <span class="hljs-keyword">import</span> dataclass, field<br><span class="hljs-keyword">from</span> threading <span class="hljs-keyword">import</span> Lock<br><br><br><span class="hljs-meta">@dataclass</span><br><span class="hljs-keyword">class</span> <span class="hljs-title class_">Account</span>:<br>    account_id: <span class="hljs-built_in">str</span><br>    lock: Lock = field(default_factory=Lock)<br><br><br><span class="hljs-keyword">def</span> <span class="hljs-title function_">transfer</span>(<span class="hljs-params">source: Account, target: Account, amount: <span class="hljs-built_in">int</span></span>) -&gt; <span class="hljs-literal">None</span>:<br>    first, second = <span class="hljs-built_in">sorted</span>(<br>        (source, target),<br>        key=<span class="hljs-keyword">lambda</span> account: account.account_id,<br>    )<br><br>    <span class="hljs-keyword">with</span> first.lock:<br>        <span class="hljs-keyword">with</span> second.lock:<br>            <span class="hljs-comment"># 这里只做一个可快速完成的账本更新</span><br>            <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;transfer <span class="hljs-subst">&#123;amount&#125;</span>: <span class="hljs-subst">&#123;source.account_id&#125;</span> -&gt; <span class="hljs-subst">&#123;target.account_id&#125;</span>&quot;</span>)<br></code></pre></td></tr></table></figure>
+
+<p>只要所有转账路径都复用这个函数，就不可能出现 T1 先锁 A 再等 B、T2 先锁 B 再等 A 的环路。这个方案的代价是调用者不能随意嵌套锁，因此需要把“资源获取顺序”固定成项目级约束，而不是散落在每个业务函数里。</p>
+<p>当无法预知资源顺序，或外部依赖本身不支持排序时，可以使用带超时的尝试获取，并在失败时释放已经持有的锁：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br></pre></td><td class="code"><pre><code class="hljs python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">transfer_with_retry</span>(<span class="hljs-params">source: Account, target: Account, amount: <span class="hljs-built_in">int</span></span>) -&gt; <span class="hljs-built_in">bool</span>:<br>    <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> source.lock.acquire(timeout=<span class="hljs-number">0.5</span>):<br>        <span class="hljs-keyword">return</span> <span class="hljs-literal">False</span><br>    <span class="hljs-keyword">try</span>:<br>        <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> target.lock.acquire(timeout=<span class="hljs-number">0.5</span>):<br>            <span class="hljs-keyword">return</span> <span class="hljs-literal">False</span>  <span class="hljs-comment"># finally 会先释放 source</span><br>        <span class="hljs-keyword">try</span>:<br>            <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;transfer <span class="hljs-subst">&#123;amount&#125;</span>: <span class="hljs-subst">&#123;source.account_id&#125;</span> -&gt; <span class="hljs-subst">&#123;target.account_id&#125;</span>&quot;</span>)<br>            <span class="hljs-keyword">return</span> <span class="hljs-literal">True</span><br>        <span class="hljs-keyword">finally</span>:<br>            target.lock.release()<br>    <span class="hljs-keyword">finally</span>:<br>        source.lock.release()<br></code></pre></td></tr></table></figure>
+
+<p>超时本身不是万能药。拿到第一把锁后超时失败而不回滚，仍然会留下半完成风险和持续争抢；正确协议必须是“失败就释放、返回或退避重试”。在生产环境还应加入抖动，避免所有线程同时重试再次撞在一起。</p>
+<p>当资源类型、数量和需求都动态变化时，固定顺序会变得越来越难。例如一个调度器要管理多种资源，只靠 <code>mutexA</code>、<code>mutexB</code> 已经无法表达全局面。此时，工程上通常会升级为资源管理器或专用调度器；而操作系统理论中的下一步，是<strong>在分配前判断未来是否安全</strong>。</p>
+<h3 id="5-3-第二道防线：银行家算法在决定什么"><a href="#5-3-第二道防线：银行家算法在决定什么" class="headerlink" title="5.3 第二道防线：银行家算法在决定什么"></a>5.3 第二道防线：银行家算法在决定什么</h3><p>假设银行家知道每个客户最多会借多少，也知道当前已借出多少和剩余现金。客户提出请求时，银行家不会只看“现在有钱就借”，而会先做一次沙盘推演：</p>
+<blockquote>
+<p>如果这次借出去，未来是否还存在至少一种顺序，能让所有客户都完成借款并归还？</p>
+</blockquote>
+<p>这就是死锁避免（Deadlock Avoidance）的核心。Dijkstra 的银行家算法在分配前做试分配，只批准能保持系统处于<strong>安全状态</strong>的请求；如果没有安全序列，就拒绝请求并回滚。</p>
+<p>先定义四个账本。设有 <code>n</code> 个执行者、<code>m</code> 类资源：</p>
+<table>
+<thead>
+<tr>
+<th>数据结构</th>
+<th>形状</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>Available</code></td>
+<td>长度 <code>m</code> 的向量</td>
+<td>当前每类资源还剩多少</td>
+</tr>
+<tr>
+<td><code>Max[i][j]</code></td>
+<td><code>n × m</code> 矩阵</td>
+<td>进程 <code>i</code> 对资源 <code>j</code> 的最大需求</td>
+</tr>
+<tr>
+<td><code>Allocation[i][j]</code></td>
+<td><code>n × m</code> 矩阵</td>
+<td>进程 <code>i</code> 当前已占用多少</td>
+</tr>
+<tr>
+<td><code>Need[i][j]</code></td>
+<td><code>n × m</code> 矩阵</td>
+<td>进程 <code>i</code> 完成前还缺多少</td>
+</tr>
+</tbody></table>
+<p>核心恒等式是：</p>
+<p>$$<br>\text{Need}[i, j] &#x3D; \text{Max}[i, j] - \text{Allocation}[i, j]<br>$$</p>
+<p>这里的关键词是“执行者”，而不一定是 Python <code>threading.Thread</code>。银行家算法假设每个申请者事先给出最大需求，资源请求可被拒绝，并且系统能够追踪每类资源的账本。普通 <code>threading.Lock</code> 只有“锁空闲或占用”，不会自动维护 <code>Max</code>、<code>Need</code> 和请求向量。因此它更适合被理解为一种资源调度协议，可用于专门的锁管理器、资源池或教学模拟，不应直接说成“给 Python 加一把锁就自动有了死锁防治”。</p>
+<h3 id="5-4-试分配与安全性检定：从请求到-commit-rollback"><a href="#5-4-试分配与安全性检定：从请求到-commit-rollback" class="headerlink" title="5.4 试分配与安全性检定：从请求到 commit&#x2F;rollback"></a>5.4 试分配与安全性检定：从请求到 commit&#x2F;rollback</h3><p>当执行者 <code>P_i</code> 发出请求 <code>Request_i</code> 时，算法走两个阶段。</p>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart TD
+    R[&quot;Pi 发出 Request_i&quot;] --&gt; A{&quot;Request_i ≤ Need_i ?&quot;}
+    A -- 否 --&gt; X[&quot;拒绝：请求超过最大需求&quot;]
+    A -- 是 --&gt; B{&quot;Request_i ≤ Available ?&quot;}
+    B -- 否 --&gt; Y[&quot;等待：当前可用资源不足&quot;]
+    B -- 是 --&gt; C[&quot;试分配：Available -&#x3D; Request&lt;br&#x2F;&gt;Allocation +&#x3D; Request&lt;br&#x2F;&gt;Need -&#x3D; Request&quot;]
+    C --&gt; D[&quot;安全性扫描：Work &#x3D; Available&lt;br&#x2F;&gt;Finish 全为 False&quot;]
+    D --&gt; E{&quot;找到可执行进程？&quot;}
+    E -- 是 --&gt; F[&quot;Work +&#x3D; Allocation[Pi]&lt;br&#x2F;&gt;Finish[Pi] &#x3D; True&lt;br&#x2F;&gt;加入安全序列&quot;]
+    F --&gt; E
+    E -- 否 --&gt; G{&quot;所有进程都 Finish ?&quot;}
+    G -- 是 --&gt; H[&quot;批准请求，提交新账本&quot;]
+    G -- 否 --&gt; I[&quot;不安全：回滚账本，等待或拒绝&quot;]
+  </pre></div>
+
+<p>安全性扫描的思想非常像“能不能找到一个执行顺序，让每个尚未完成者都获得它当前需要的资源”：</p>
+<ol>
+<li>令 <code>Work = Available</code>，所有 <code>Finish[i] = False</code>；</li>
+<li>找到一个尚未完成、且 <code>Need[i] &lt;= Work</code> 的进程；</li>
+<li>假设它执行完成，把已经占用的 <code>Allocation[i]</code> 归还给 <code>Work</code>，并标记 <code>Finish[i] = True</code>；</li>
+<li>重复上述过程。</li>
+</ol>
+<p>实现时最常见的问题，是在 <code>while</code> 循环里反复扫描却没有任何新进展，最终无法退出。解决方法是每轮记录 <code>progressed</code>：如果一整轮扫描没有把任何一个 <code>Finish[i]</code> 从 <code>False</code> 改成 <code>True</code>，说明剩下所有进程的需求都大于当前 <code>Work</code>，系统陷入僵局，立刻返回不安全。</p>
+<h3 id="5-5-闭环验证：40-行-Python-银行家算法模拟器"><a href="#5-5-闭环验证：40-行-Python-银行家算法模拟器" class="headerlink" title="5.5 闭环验证：40 行 Python 银行家算法模拟器"></a>5.5 闭环验证：40 行 Python 银行家算法模拟器</h3><p>下面用经典的五进程、三资源数据实现一个最小模拟器。代码的关键是：请求检查、账本试分配、安全性扫描和失败回滚必须放在同一个事务式流程里。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br><span class="line">55</span><br><span class="line">56</span><br><span class="line">57</span><br><span class="line">58</span><br><span class="line">59</span><br><span class="line">60</span><br><span class="line">61</span><br><span class="line">62</span><br><span class="line">63</span><br><span class="line">64</span><br><span class="line">65</span><br><span class="line">66</span><br><span class="line">67</span><br><span class="line">68</span><br><span class="line">69</span><br><span class="line">70</span><br><span class="line">71</span><br><span class="line">72</span><br><span class="line">73</span><br><span class="line">74</span><br><span class="line">75</span><br></pre></td><td class="code"><pre><code class="hljs python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">BankerAllocator</span>:<br>    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, available, max_demand, allocation</span>):<br>        <span class="hljs-variable language_">self</span>.available = <span class="hljs-built_in">list</span>(available)<br>        <span class="hljs-variable language_">self</span>.allocation = [row[:] <span class="hljs-keyword">for</span> row <span class="hljs-keyword">in</span> allocation]<br>        <span class="hljs-variable language_">self</span>.need = [<br>            [maximum - held <span class="hljs-keyword">for</span> maximum, held <span class="hljs-keyword">in</span> <span class="hljs-built_in">zip</span>(max_row, alloc_row)]<br>            <span class="hljs-keyword">for</span> max_row, alloc_row <span class="hljs-keyword">in</span> <span class="hljs-built_in">zip</span>(max_demand, allocation)<br>        ]<br><br>    <span class="hljs-keyword">def</span> <span class="hljs-title function_">_is_safe</span>(<span class="hljs-params">self</span>):<br>        work = <span class="hljs-variable language_">self</span>.available[:]<br>        finish = [<span class="hljs-literal">False</span>] * <span class="hljs-built_in">len</span>(<span class="hljs-variable language_">self</span>.need)<br>        sequence = []<br>        <span class="hljs-keyword">while</span> <span class="hljs-built_in">len</span>(sequence) &lt; <span class="hljs-built_in">len</span>(<span class="hljs-variable language_">self</span>.need):<br>            progressed = <span class="hljs-literal">False</span><br>            <span class="hljs-keyword">for</span> pid <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-built_in">len</span>(<span class="hljs-variable language_">self</span>.need)):<br>                <span class="hljs-keyword">if</span> finish[pid]:<br>                    <span class="hljs-keyword">continue</span><br>                <span class="hljs-keyword">if</span> <span class="hljs-built_in">all</span>(need &lt;= available <span class="hljs-keyword">for</span> need, available <span class="hljs-keyword">in</span> <span class="hljs-built_in">zip</span>(<span class="hljs-variable language_">self</span>.need[pid], work)):<br>                    work = [used + held <span class="hljs-keyword">for</span> used, held <span class="hljs-keyword">in</span> <span class="hljs-built_in">zip</span>(work, <span class="hljs-variable language_">self</span>.allocation[pid])]<br>                    finish[pid] = <span class="hljs-literal">True</span><br>                    sequence.append(pid)<br>                    progressed = <span class="hljs-literal">True</span><br>            <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> progressed:<br>                <span class="hljs-keyword">return</span> <span class="hljs-literal">False</span>, []<br>        <span class="hljs-keyword">return</span> <span class="hljs-literal">True</span>, sequence<br><br>    <span class="hljs-keyword">def</span> <span class="hljs-title function_">request_resources</span>(<span class="hljs-params">self, pid, request</span>):<br>        <span class="hljs-keyword">if</span> <span class="hljs-built_in">any</span>(req &gt; need <span class="hljs-keyword">for</span> req, need <span class="hljs-keyword">in</span> <span class="hljs-built_in">zip</span>(request, <span class="hljs-variable language_">self</span>.need[pid])):<br>            <span class="hljs-keyword">return</span> <span class="hljs-literal">False</span>, <span class="hljs-string">&quot;请求超过最大尚需量&quot;</span>, []<br>        <span class="hljs-keyword">if</span> <span class="hljs-built_in">any</span>(req &gt; available <span class="hljs-keyword">for</span> req, available <span class="hljs-keyword">in</span> <span class="hljs-built_in">zip</span>(request, <span class="hljs-variable language_">self</span>.available)):<br>            <span class="hljs-keyword">return</span> <span class="hljs-literal">False</span>, <span class="hljs-string">&quot;可用资源不足，当前只能等待&quot;</span>, []<br><br>        snapshot = (<br>            <span class="hljs-variable language_">self</span>.available[:],<br>            [row[:] <span class="hljs-keyword">for</span> row <span class="hljs-keyword">in</span> <span class="hljs-variable language_">self</span>.allocation],<br>            [row[:] <span class="hljs-keyword">for</span> row <span class="hljs-keyword">in</span> <span class="hljs-variable language_">self</span>.need],<br>        )<br>        <span class="hljs-keyword">for</span> resource, req <span class="hljs-keyword">in</span> <span class="hljs-built_in">enumerate</span>(request):<br>            <span class="hljs-variable language_">self</span>.available[resource] -= req<br>            <span class="hljs-variable language_">self</span>.allocation[pid][resource] += req<br>            <span class="hljs-variable language_">self</span>.need[pid][resource] -= req<br><br>        safe, sequence = <span class="hljs-variable language_">self</span>._is_safe()<br>        <span class="hljs-keyword">if</span> safe:<br>            <span class="hljs-keyword">return</span> <span class="hljs-literal">True</span>, <span class="hljs-string">&quot;试分配安全，已提交&quot;</span>, sequence<br><br>        <span class="hljs-variable language_">self</span>.available, <span class="hljs-variable language_">self</span>.allocation, <span class="hljs-variable language_">self</span>.need = snapshot<br>        <span class="hljs-keyword">return</span> <span class="hljs-literal">False</span>, <span class="hljs-string">&quot;试分配后不存在安全序列，账本已回滚&quot;</span>, []<br><br><br>available = [<span class="hljs-number">3</span>, <span class="hljs-number">3</span>, <span class="hljs-number">2</span>]<br>max_demand = [<br>    [<span class="hljs-number">7</span>, <span class="hljs-number">5</span>, <span class="hljs-number">3</span>],<br>    [<span class="hljs-number">3</span>, <span class="hljs-number">2</span>, <span class="hljs-number">2</span>],<br>    [<span class="hljs-number">9</span>, <span class="hljs-number">0</span>, <span class="hljs-number">2</span>],<br>    [<span class="hljs-number">2</span>, <span class="hljs-number">2</span>, <span class="hljs-number">2</span>],<br>    [<span class="hljs-number">4</span>, <span class="hljs-number">3</span>, <span class="hljs-number">3</span>],<br>]<br>allocation = [<br>    [<span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">0</span>],<br>    [<span class="hljs-number">2</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>],<br>    [<span class="hljs-number">3</span>, <span class="hljs-number">0</span>, <span class="hljs-number">2</span>],<br>    [<span class="hljs-number">2</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>],<br>    [<span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">2</span>],<br>]<br><br>banker = BankerAllocator(available, max_demand, allocation)<br><span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;初始安全序列:&quot;</span>, <span class="hljs-string">&quot; -&gt; &quot;</span>.join(<span class="hljs-string">f&quot;P<span class="hljs-subst">&#123;pid&#125;</span>&quot;</span> <span class="hljs-keyword">for</span> pid <span class="hljs-keyword">in</span> banker._is_safe()[<span class="hljs-number">1</span>]))<br><br><span class="hljs-keyword">for</span> pid, request <span class="hljs-keyword">in</span> [(<span class="hljs-number">1</span>, [<span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">2</span>]), (<span class="hljs-number">0</span>, [<span class="hljs-number">0</span>, <span class="hljs-number">2</span>, <span class="hljs-number">0</span>])]:<br>    ok, reason, sequence = banker.request_resources(pid, request)<br>    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;P<span class="hljs-subst">&#123;pid&#125;</span> 请求 <span class="hljs-subst">&#123;request&#125;</span>: <span class="hljs-subst">&#123;<span class="hljs-string">&#x27;批准&#x27;</span> <span class="hljs-keyword">if</span> ok <span class="hljs-keyword">else</span> <span class="hljs-string">&#x27;拒绝&#x27;</span>&#125;</span>；<span class="hljs-subst">&#123;reason&#125;</span>&quot;</span>)<br>    <span class="hljs-keyword">if</span> ok:<br>        <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;当前安全序列:&quot;</span>, <span class="hljs-string">&quot; -&gt; &quot;</span>.join(<span class="hljs-string">f&quot;P<span class="hljs-subst">&#123;pid&#125;</span>&quot;</span> <span class="hljs-keyword">for</span> pid <span class="hljs-keyword">in</span> sequence))<br></code></pre></td></tr></table></figure>
+
+<p>输出：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><code class="hljs text">初始安全序列: P1 -&gt; P3 -&gt; P4 -&gt; P0 -&gt; P2<br>P1 请求 [1, 0, 2]: 批准；试分配安全，已提交<br>当前安全序列: P1 -&gt; P3 -&gt; P4 -&gt; P0 -&gt; P2<br>P0 请求 [0, 2, 0]: 拒绝；试分配后不存在安全序列，账本已回滚<br></code></pre></td></tr></table></figure>
+
+<p><code>P0</code> 的请求没有超过 <code>Need</code>，也没有超过当前的 <code>Available = [2, 3, 0]</code>，单看“现在钱够不够”似乎可以借；但试分配后可用资源只剩 <code>[2, 1, 0]</code>，没有任何进程能完成，因此系统进入不安全状态。试分配只是沙盘，回滚后真实账本保持不变。</p>
+<iframe class="python-demo-frame banker-demo" src="/img/python-concurrency/banker-lab.html?v=1" title="银行家算法试分配与安全序列互动实验" loading="lazy" scrolling="no"></iframe>
+
+<p>在实验里先点击“申请 P1”，再点击“申请 P0 [0, 2, 0]”：前者提交新的安全状态；后者在当前 <code>Available</code> 下资源足够，但试分配后没有任何进程能完成，因而被回滚。重点观察 <code>Available</code>、<code>Allocation</code>、<code>Need</code> 三张账本和安全性扫描结果，而不是只背一个输出序列。</p>
+<details>
+<summary>为什么安全性扫描找到一条序列就足够？</summary>
+
+<p>银行家算法要求的不是“任意执行顺序都安全”，而是“至少存在一条能释放全部资源的顺序”。一条安全序列存在，系统就可以选择一个可行调度；如果找不到任何顺序，系统才被判定为不安全。</p>
+</details>
+
+<p>银行家算法也不是工程银弹。它依赖执行者事先声明最大需求，增加了请求跟踪和扫描成本，而且对等待、超时、故障恢复的假设比真实分布式系统更理想化。它最有价值的地方，是让我们把“加锁”从局部代码习惯提升为<strong>系统级资源协议</strong>：每次分配前都要考虑未来的可完成性。</p>
+<h2 id="6-跳出线程：补齐多进程与协程"><a href="#6-跳出线程：补齐多进程与协程" class="headerlink" title="6. 跳出线程：补齐多进程与协程"></a>6. 跳出线程：补齐多进程与协程</h2><h3 id="6-1-CPU-密集任务：用多进程获得真正的多核"><a href="#6-1-CPU-密集任务：用多进程获得真正的多核" class="headerlink" title="6.1 CPU 密集任务：用多进程获得真正的多核"></a>6.1 CPU 密集任务：用多进程获得真正的多核</h3><p>回到第三幕：如果有两个纯 Python 数学计算任务，给它们加两把锁能让 8 核 CPU 同时跑满吗？不能。CPython 的 GIL 仍然限制同一解释器内 Python 字节码的并行执行；锁在这里只会让两个已经互相等待的线程更慢。</p>
+<p>CPU 密集型任务应交给多个进程。每个 Python 进程有自己的解释器实例和 GIL，因此可以在不同核心上真正并行：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br></pre></td><td class="code"><pre><code class="hljs python"><span class="hljs-keyword">import</span> os<br><span class="hljs-keyword">from</span> concurrent.futures <span class="hljs-keyword">import</span> ProcessPoolExecutor<br><br><br><span class="hljs-keyword">def</span> <span class="hljs-title function_">cpu_bound</span>(<span class="hljs-params">number: <span class="hljs-built_in">int</span></span>) -&gt; <span class="hljs-built_in">int</span>:<br>    total = <span class="hljs-number">0</span><br>    <span class="hljs-keyword">for</span> value <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(number):<br>        total += value * value<br>    <span class="hljs-keyword">return</span> total<br><br><br><span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:<br>    workers = <span class="hljs-built_in">min</span>(<span class="hljs-number">8</span>, os.cpu_count() <span class="hljs-keyword">or</span> <span class="hljs-number">1</span>)<br>    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;workers=<span class="hljs-subst">&#123;workers&#125;</span>&quot;</span>)<br><br>    <span class="hljs-keyword">with</span> ProcessPoolExecutor(max_workers=workers) <span class="hljs-keyword">as</span> pool:<br>        results = <span class="hljs-built_in">list</span>(pool.<span class="hljs-built_in">map</span>(cpu_bound, [<span class="hljs-number">10_000_000</span>] * workers))<br><br>    <span class="hljs-built_in">print</span>(<span class="hljs-built_in">len</span>(results), results[<span class="hljs-number">0</span>])<br></code></pre></td></tr></table></figure>
+
+<p><code>if __name__ == &quot;__main__&quot;:</code> 在 Windows 的 <code>spawn</code> 启动模型下尤其重要：子进程导入模块时不能再次执行创建进程池的逻辑。在 Linux 上也要根据起始方式和部署环境理解 <code>fork</code>、<code>spawn</code>、<code>forkserver</code> 的行为差异。</p>
+<p>多进程不是免费的并行。进程启动更贵，参数和返回值需要序列化，频繁传递大对象会产生显著 IPC 成本；共享状态也不再是“直接访问同一个列表”，而需要队列、<code>Manager</code>、<code>shared_memory</code> 或外部存储。适合进程池的是可以切成较大块、计算量显著高于通信成本的 CPU 任务。</p>
+<h3 id="6-2-大量网络-I-O：用协程削减线程和锁的开销"><a href="#6-2-大量网络-I-O：用协程削减线程和锁的开销" class="headerlink" title="6.2 大量网络 I&#x2F;O：用协程削减线程和锁的开销"></a>6.2 大量网络 I&#x2F;O：用协程削减线程和锁的开销</h3><p>如果同时要调用 10,000 次高延迟的大模型 API、抓取网页或轮询状态，创建 10,000 个操作系统线程会带来内存、内核切换和锁竞争压力。此时更适合使用用户态轻量级任务：协程。</p>
+<p>协程运行在事件循环中，通过 <code>await</code> 主动让出控制权。它不需要每个任务都拥有一个原生线程，也不会在任意两条字节码之间被“强行抢占”；事件循环在 I&#x2F;O 就绪、定时器到期或显式让出点时切换任务。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br></pre></td><td class="code"><pre><code class="hljs python"><span class="hljs-keyword">import</span> asyncio<br><br><br><span class="hljs-keyword">async</span> <span class="hljs-keyword">def</span> <span class="hljs-title function_">call_api</span>(<span class="hljs-params">request_id: <span class="hljs-built_in">int</span>, semaphore: asyncio.Semaphore</span>) -&gt; <span class="hljs-built_in">int</span>:<br>    <span class="hljs-keyword">async</span> <span class="hljs-keyword">with</span> semaphore:  <span class="hljs-comment"># 限制同时压到下游的请求数</span><br>        <span class="hljs-keyword">await</span> asyncio.sleep(<span class="hljs-number">0.1</span>)  <span class="hljs-comment"># 替换成真实的 async HTTP 客户端</span><br>        <span class="hljs-keyword">return</span> request_id<br><br><br><span class="hljs-keyword">async</span> <span class="hljs-keyword">def</span> <span class="hljs-title function_">main</span>() -&gt; <span class="hljs-literal">None</span>:<br>    semaphore = asyncio.Semaphore(<span class="hljs-number">50</span>)<br>    results = <span class="hljs-keyword">await</span> asyncio.gather(<br>        *(call_api(request_id, semaphore) <span class="hljs-keyword">for</span> request_id <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">1_000</span>))<br>    )<br>    <span class="hljs-built_in">print</span>(<span class="hljs-built_in">len</span>(results))<br><br><br>asyncio.run(main())<br></code></pre></td></tr></table></figure>
+
+<p>协程的关键不只是“轻”，还有<strong>协作式调度边界</strong>。单线程中两个协程不会在同一段同步代码里被任意抢占，因此操作局部状态时通常不需要传统互斥锁；但 <code>await</code> 会让点在任务之间形成交错。比如“先读余额、<code>await</code> 请求外部服务、再写余额”仍然可能产生竞态，需要重新设计事务边界。</p>
+<p>协程也不能修复阻塞世界。一个在事件循环里执行 500 ms 的阻塞调用，会让所有协程一起停顿。CPU 密集代码、同步数据库驱动和同步 HTTP SDK 应该放到 executor 或独立进程里；跨事件循环、跨进程共享数据仍然需要真正的同步机制。</p>
+<h3 id="6-3-工程选型表：把正确工具放到正确边界"><a href="#6-3-工程选型表：把正确工具放到正确边界" class="headerlink" title="6.3 工程选型表：把正确工具放到正确边界"></a>6.3 工程选型表：把正确工具放到正确边界</h3><div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart TD
+    A[&quot;任务主要瓶颈是什么？&quot;] --&gt; B{&quot;CPU 计算？&quot;}
+    B -- 是 --&gt; C[&quot;多进程 &#x2F; ProcessPoolExecutor&quot;]
+    B -- 否 --&gt; D{&quot;I&#x2F;O 并发量很高？&quot;}
+    D -- 是 --&gt; E[&quot;asyncio 协程 + 限流&#x2F;超时&quot;]
+    D -- 否 --&gt; F{&quot;需要调用现有同步 SDK？&quot;}
+    F -- 是 --&gt; G[&quot;线程池，必要时 run_in_executor&quot;]
+    F -- 否 --&gt; H[&quot;线程或异步任务二选一&lt;br&#x2F;&gt;以团队维护成本为准&quot;]
+    C --&gt; I[&quot;注意序列化、进程启动与内存复制&quot;]
+    E --&gt; J[&quot;注意事件循环中的阻塞调用&quot;]
+    G --&gt; K[&quot;注意锁范围与线程池容量&quot;]
+  </pre></div>
+
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>首选方案</th>
+<th>核心原因</th>
+<th>主要代价</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>少量阻塞网络请求，已有同步客户端</td>
+<td><code>ThreadPoolExecutor</code></td>
+<td>上手快，等待期间可调度其他线程</td>
+<td>线程内存与上下文切换</td>
+</tr>
+<tr>
+<td>大量网络 I&#x2F;O、Web 服务、Agent 工具调用</td>
+<td><code>asyncio</code></td>
+<td>单线程调度大量等待任务，开销低</td>
+<td>必须使用异步生态，不能阻塞循环</td>
+</tr>
+<tr>
+<td>纯 Python CPU 计算、批量图像&#x2F;AST 处理</td>
+<td><code>multiprocessing</code> &#x2F; 进程池</td>
+<td>绕开解释器级 GIL，真正利用多核</td>
+<td>进程启动、序列化、内存复制</td>
+</tr>
+<tr>
+<td>多线程共享复杂状态</td>
+<td>线程 + 最小临界区</td>
+<td>共享内存通信直接</td>
+<td>死锁、竞态和锁粒度管理</td>
+</tr>
+<tr>
+<td>多进程共享大数据</td>
+<td>队列、共享内存或外部存储</td>
+<td>隔离进程地址空间</td>
+<td>数据复制、生命周期与一致性</td>
+</tr>
+<tr>
+<td>混合型流水线</td>
+<td>进程池做 CPU，协程&#x2F;队列负责 I&#x2F;O 编排</td>
+<td>让不同瓶颈使用不同调度模型</td>
+<td>架构复杂度和背压管理</td>
+</tr>
+</tbody></table>
+<p>把这套选择落到工程评审里，可以用四个问题快速筛查：</p>
+<ol>
+<li><strong>瓶颈在哪里？</strong> 先测量 CPU 时间、I&#x2F;O 等待和锁等待，不要仅凭“看起来慢”就加线程。</li>
+<li><strong>共享的不变量是什么？</strong> 如果用锁，锁必须覆盖完整读写协议，而不是只包住某一行赋值。</li>
+<li><strong>锁的获取顺序能否固定？</strong> 多锁路径优先统一排序；无法排序时必须有超时、回滚和可观测日志。</li>
+<li><strong>失败如何退出？</strong> 每个等待都要考虑超时、取消、重试上限和降级路径；“永远不会醒”的线程是事故，不是等待。</li>
+</ol>
+<h2 id="最后收束：用一条因果链理解并发"><a href="#最后收束：用一条因果链理解并发" class="headerlink" title="最后收束：用一条因果链理解并发"></a>最后收束：用一条因果链理解并发</h2><p>回看全文，主线并不复杂：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><code class="hljs text">I/O 阻塞<br>  → 引入多任务并发<br>  → 线程共享地址空间，通信便宜<br>  → 复合操作被调度器切开，产生数据竞争<br>  → GIL 保护解释器，却保护不了业务不变量<br>  → 用互斥锁重造原子性<br>  → 锁粒度和锁顺序成为新的系统成本<br>  → 多把锁形成循环等待，出现死锁<br>  → 工程上用排序和超时预防/回退<br>  → 理论上用银行家算法做安全性试分配<br>  → CPU 任务换多进程，海量 I/O 换协程<br></code></pre></td></tr></table></figure>
+
+<p>真正成熟的并发设计，不是背出所有 API，而是每次写下 <code>Thread</code>、<code>Lock</code>、<code>asyncio.gather()</code> 或 <code>ProcessPoolExecutor</code> 时，都能同时回答三个问题：</p>
+<blockquote>
+<p>谁在等待？谁在共享？失败后如何恢复？</p>
+</blockquote>
+<p>把这三个问题回答清楚，线程、进程、协程和死锁算法就不再是散落的知识点，而会自然拼成一张工程决策图。</p>
+<h2 id="参考资料"><a href="#参考资料" class="headerlink" title="参考资料"></a>参考资料</h2><ul>
+<li><a target="_blank" rel="noopener" href="https://docs.python.org/3/library/threading.html">CPython <code>threading</code> 文档</a></li>
+<li><a target="_blank" rel="noopener" href="https://docs.python.org/3/library/asyncio.html">CPython <code>asyncio</code> 文档</a></li>
+<li><a target="_blank" rel="noopener" href="https://docs.python.org/3/library/multiprocessing.html">CPython <code>multiprocessing</code> 文档</a></li>
+<li><a target="_blank" rel="noopener" href="https://docs.python.org/3/howto/free-threading-python.html">Python 3.13 free-threaded build 说明</a></li>
+<li><a target="_blank" rel="noopener" href="https://doi.org/10.1145/321105.321109">Dijkstra 的银行家算法原始论文</a></li>
+</ul>
+</article><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/Python/">Python</a><a class="post-meta__tags" href="/tags/%E5%B9%B6%E5%8F%91/">并发</a><a class="post-meta__tags" href="/tags/%E5%A4%9A%E7%BA%BF%E7%A8%8B/">多线程</a><a class="post-meta__tags" href="/tags/GIL/">GIL</a><a class="post-meta__tags" href="/tags/%E6%AD%BB%E9%94%81/">死锁</a><a class="post-meta__tags" href="/tags/%E9%93%B6%E8%A1%8C%E5%AE%B6%E7%AE%97%E6%B3%95/">银行家算法</a><a class="post-meta__tags" href="/tags/asyncio/">asyncio</a></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related full-width" href="/posts/Rust-Clap%E5%AD%A6%E4%B9%A0/" title="Rust Clap 完全入门：从 argv 到强类型 CLI"><img class="cover" src="/img/covers/lagoon.svg" onerror="onerror=null;src='/img/cover-fallback.svg'" alt="cover of previous post" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">Rust Clap 完全入门：从 argv 到强类型 CLI</div></div><div class="info-2"><div class="info-item-1">写一个命令行工具，最容易低估的不是业务逻辑，而是“怎么可靠地接收用户输入”。 参数可能写成 --output out.txt，也可能写成 --output=out.txt；用户可能连按三次 -v；端口可能来自命令行、环境变量或默认值；子命令下还可能有一层自己的参数。如果这些都用 std::env::args() 手写 if/else，程序很快会变成一张难以维护的字符串判断网。 clap 做的事情可以概括为一句话：  用 Rust 类型和属性声明命令行长什么样，由 clap 负责读取参数、匹配规则、校验类型、生...</div></div></div></a></nav></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/cover-fallback.svg'" alt="avatar"/ loading='lazy'></div><div class="author-info-name">AIBernard</div><div class="author-info-description">记录技术、思考与生活</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">4</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">14</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">4</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/aibernard"><i class="fab fa-github"></i><span>访问 GitHub</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/aibernard" target="_blank" title="GitHub"><i class="fab fa-github" style="color: #24292f;"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">认真记录每一次探索。
+
+这个博客用于沉淀技术实践、学习笔记与生活片段。
+</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#1-%E5%B9%B6%E5%8F%91%E5%88%B0%E5%BA%95%E8%A7%A3%E5%86%B3%E4%BA%86%E4%BB%80%E4%B9%88"><span class="toc-text">1. 并发到底解决了什么</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#1-1-%E4%BB%8E-I-O-%E7%A9%BA%E8%BD%AC%E5%88%B0%E5%B9%B6%E5%8F%91%E4%B8%8E%E5%B9%B6%E8%A1%8C"><span class="toc-text">1.1 从 I&#x2F;O 空转到并发与并行</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#1-2-%E8%BF%9B%E7%A8%8B%E4%B8%8E%E7%BA%BF%E7%A8%8B%EF%BC%9A%E7%8B%AC%E7%AB%8B%E5%9C%B0%E5%9D%80%E7%A9%BA%E9%97%B4%E5%92%8C%E5%85%B1%E4%BA%AB%E5%A0%86%E7%9A%84%E8%BE%B9%E7%95%8C"><span class="toc-text">1.2 进程与线程：独立地址空间和共享堆的边界</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#2-%E4%BB%8E-API-%E5%88%B0%E5%86%85%E6%A0%B8%EF%BC%9APython-%E7%BA%BF%E7%A8%8B%E6%98%AF%E6%80%8E%E4%B9%88%E8%B7%91%E8%B5%B7%E6%9D%A5%E7%9A%84"><span class="toc-text">2. 从 API 到内核：Python 线程是怎么跑起来的</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#2-1-%E4%B8%A4%E7%A7%8D%E7%BA%BF%E7%A8%8B%E5%86%99%E6%B3%95%EF%BC%8C%E4%BB%A5%E5%8F%8A%E4%B8%BA%E4%BB%80%E4%B9%88%E5%BF%85%E9%A1%BB-join"><span class="toc-text">2.1 两种线程写法，以及为什么必须 join()</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-2-%E4%B8%BA%E4%BB%80%E4%B9%88-Thread-%E4%B8%8D%E5%88%9B%E5%BB%BA%E7%BA%BF%E7%A8%8B%EF%BC%8Cstart-%E6%89%8D%E5%88%9B%E5%BB%BA"><span class="toc-text">2.2 为什么 Thread() 不创建线程，start() 才创建</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#3-%E7%AC%AC%E4%B8%80%E4%B8%AA%E5%86%B2%E7%AA%81%EF%BC%9A%E5%85%B1%E4%BA%AB%E5%86%85%E5%AD%98"><span class="toc-text">3. 第一个冲突：共享内存</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#3-1-%E5%85%B1%E4%BA%AB%E5%85%A8%E5%B1%80%E5%8F%98%E9%87%8F%E4%B8%8E%E5%8F%AF%E5%8F%98%E5%AF%B9%E8%B1%A1%E5%BC%95%E7%94%A8"><span class="toc-text">3.1 共享全局变量与可变对象引用</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-2-10-%E4%B8%87%E6%AC%A1%E8%87%AA%E5%A2%9E%E4%B8%BA%E4%BB%80%E4%B9%88%E4%B8%A2%E6%95%B0%E6%8D%AE"><span class="toc-text">3.2 10 万次自增为什么丢数据</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-3-%E9%AB%98%E6%BD%AE%EF%BC%9AGIL-%E4%B8%BA%E4%BB%80%E4%B9%88%E6%8C%A1%E4%B8%8D%E4%BD%8F%E6%95%B0%E6%8D%AE%E8%A6%86%E7%9B%96"><span class="toc-text">3.3 高潮：GIL 为什么挡不住数据覆盖</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#4-%E8%A7%A3%E5%86%B3%E7%AC%AC%E4%B8%80%E4%B8%AA%E5%86%B2%E7%AA%81%EF%BC%9A%E7%94%A8%E4%BA%92%E6%96%A5%E9%94%81%E4%BF%9D%E9%9A%9C%E5%8E%9F%E5%AD%90%E6%80%A7"><span class="toc-text">4. 解决第一个冲突：用互斥锁保障原子性</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#4-1-%E5%90%8C%E6%AD%A5%E4%B8%8E%E4%B8%B4%E7%95%8C%E5%8C%BA%EF%BC%9A%E6%8C%89%E9%A1%BA%E5%BA%8F%E8%AE%BF%E9%97%AE%E5%85%B1%E4%BA%AB%E8%B5%84%E6%BA%90"><span class="toc-text">4.1 同步与临界区：按顺序访问共享资源</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-2-%E4%BB%8E%E6%89%8B%E5%8A%A8-acquire-%E5%88%B0-with-mutex"><span class="toc-text">4.2 从手动 acquire() 到 with mutex</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-3-%E9%94%81%E6%94%BE%E5%BE%AA%E7%8E%AF%E5%A4%96%E8%BF%98%E6%98%AF%E5%BE%AA%E7%8E%AF%E5%86%85%EF%BC%9A%E5%90%8C%E6%A0%B7%E7%9A%84%E7%BB%93%E6%9E%9C%EF%BC%8C%E5%AE%8C%E5%85%A8%E4%B8%8D%E5%90%8C%E7%9A%84%E4%BB%A3%E4%BB%B7"><span class="toc-text">4.3 锁放循环外还是循环内：同样的结果，完全不同的代价</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#5-%E7%AC%AC%E4%BA%8C%E4%B8%AA%E5%86%B2%E7%AA%81%EF%BC%9A%E4%B8%80%E6%8A%8A%E9%94%81%E5%8F%98%E6%88%90%E4%B8%A4%E6%8A%8A%E9%94%81"><span class="toc-text">5. 第二个冲突：一把锁变成两把锁</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#5-1-AB-BA-%E6%AD%BB%E9%94%81%E7%8E%B0%E5%9C%BA%E4%B8%8E%E5%9B%9B%E4%B8%AA%E5%BF%85%E8%A6%81%E6%9D%A1%E4%BB%B6"><span class="toc-text">5.1 AB-BA 死锁现场与四个必要条件</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-2-%E7%AC%AC%E4%B8%80%E9%81%93%E9%98%B2%E7%BA%BF%EF%BC%9A%E5%9B%BA%E5%AE%9A%E5%8A%A0%E9%94%81%E9%A1%BA%E5%BA%8F%E4%B8%8E%E8%B6%85%E6%97%B6%E9%80%80%E9%81%BF"><span class="toc-text">5.2 第一道防线：固定加锁顺序与超时退避</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-3-%E7%AC%AC%E4%BA%8C%E9%81%93%E9%98%B2%E7%BA%BF%EF%BC%9A%E9%93%B6%E8%A1%8C%E5%AE%B6%E7%AE%97%E6%B3%95%E5%9C%A8%E5%86%B3%E5%AE%9A%E4%BB%80%E4%B9%88"><span class="toc-text">5.3 第二道防线：银行家算法在决定什么</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-4-%E8%AF%95%E5%88%86%E9%85%8D%E4%B8%8E%E5%AE%89%E5%85%A8%E6%80%A7%E6%A3%80%E5%AE%9A%EF%BC%9A%E4%BB%8E%E8%AF%B7%E6%B1%82%E5%88%B0-commit-rollback"><span class="toc-text">5.4 试分配与安全性检定：从请求到 commit&#x2F;rollback</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-5-%E9%97%AD%E7%8E%AF%E9%AA%8C%E8%AF%81%EF%BC%9A40-%E8%A1%8C-Python-%E9%93%B6%E8%A1%8C%E5%AE%B6%E7%AE%97%E6%B3%95%E6%A8%A1%E6%8B%9F%E5%99%A8"><span class="toc-text">5.5 闭环验证：40 行 Python 银行家算法模拟器</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#6-%E8%B7%B3%E5%87%BA%E7%BA%BF%E7%A8%8B%EF%BC%9A%E8%A1%A5%E9%BD%90%E5%A4%9A%E8%BF%9B%E7%A8%8B%E4%B8%8E%E5%8D%8F%E7%A8%8B"><span class="toc-text">6. 跳出线程：补齐多进程与协程</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#6-1-CPU-%E5%AF%86%E9%9B%86%E4%BB%BB%E5%8A%A1%EF%BC%9A%E7%94%A8%E5%A4%9A%E8%BF%9B%E7%A8%8B%E8%8E%B7%E5%BE%97%E7%9C%9F%E6%AD%A3%E7%9A%84%E5%A4%9A%E6%A0%B8"><span class="toc-text">6.1 CPU 密集任务：用多进程获得真正的多核</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-2-%E5%A4%A7%E9%87%8F%E7%BD%91%E7%BB%9C-I-O%EF%BC%9A%E7%94%A8%E5%8D%8F%E7%A8%8B%E5%89%8A%E5%87%8F%E7%BA%BF%E7%A8%8B%E5%92%8C%E9%94%81%E7%9A%84%E5%BC%80%E9%94%80"><span class="toc-text">6.2 大量网络 I&#x2F;O：用协程削减线程和锁的开销</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-3-%E5%B7%A5%E7%A8%8B%E9%80%89%E5%9E%8B%E8%A1%A8%EF%BC%9A%E6%8A%8A%E6%AD%A3%E7%A1%AE%E5%B7%A5%E5%85%B7%E6%94%BE%E5%88%B0%E6%AD%A3%E7%A1%AE%E8%BE%B9%E7%95%8C"><span class="toc-text">6.3 工程选型表：把正确工具放到正确边界</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E6%9C%80%E5%90%8E%E6%94%B6%E6%9D%9F%EF%BC%9A%E7%94%A8%E4%B8%80%E6%9D%A1%E5%9B%A0%E6%9E%9C%E9%93%BE%E7%90%86%E8%A7%A3%E5%B9%B6%E5%8F%91"><span class="toc-text">最后收束：用一条因果链理解并发</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%8F%82%E8%80%83%E8%B5%84%E6%96%99"><span class="toc-text">参考资料</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/posts/Python-%E5%B9%B6%E5%8F%91%E7%BC%96%E7%A8%8B%E7%AC%94%E8%AE%B0%EF%BC%9A%E4%BB%8E%E5%AD%97%E8%8A%82%E7%A0%81%E7%AB%9E%E4%BA%89%E3%80%81%E4%BA%92%E6%96%A5%E9%94%81%E7%B2%92%E5%BA%A6%E5%88%B0%E6%AD%BB%E9%94%81%E9%81%BF%E5%85%8D%E7%AE%97%E6%B3%95%E5%AE%9E%E7%8E%B0/" title="深入字节码与 OS 调度看透 Python 并发与死锁"><img src="/img/covers/aurora.svg" onerror="this.onerror=null;this.src='/img/cover-fallback.svg'" alt="深入字节码与 OS 调度看透 Python 并发与死锁"/ loading='lazy'></a><div class="content"><a class="title" href="/posts/Python-%E5%B9%B6%E5%8F%91%E7%BC%96%E7%A8%8B%E7%AC%94%E8%AE%B0%EF%BC%9A%E4%BB%8E%E5%AD%97%E8%8A%82%E7%A0%81%E7%AB%9E%E4%BA%89%E3%80%81%E4%BA%92%E6%96%A5%E9%94%81%E7%B2%92%E5%BA%A6%E5%88%B0%E6%AD%BB%E9%94%81%E9%81%BF%E5%85%8D%E7%AE%97%E6%B3%95%E5%AE%9E%E7%8E%B0/" title="深入字节码与 OS 调度看透 Python 并发与死锁">深入字节码与 OS 调度看透 Python 并发与死锁</a><time datetime="2026-11-10T05:44:45.000Z" title="发表于 2026-11-10 13:44:45">2026-11-10</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/posts/Rust-Clap%E5%AD%A6%E4%B9%A0/" title="Rust Clap 完全入门：从 argv 到强类型 CLI"><img src="/img/covers/lagoon.svg" onerror="this.onerror=null;this.src='/img/cover-fallback.svg'" alt="Rust Clap 完全入门：从 argv 到强类型 CLI"/ loading='lazy'></a><div class="content"><a class="title" href="/posts/Rust-Clap%E5%AD%A6%E4%B9%A0/" title="Rust Clap 完全入门：从 argv 到强类型 CLI">Rust Clap 完全入门：从 argv 到强类型 CLI</a><time datetime="2026-10-30T02:00:00.000Z" title="发表于 2026-10-30 10:00:00">2026-10-30</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/posts/Hexo-Blog/" title="Hexo-Blog"><img src="/img/covers/aurora.svg" onerror="this.onerror=null;this.src='/img/cover-fallback.svg'" alt="Hexo-Blog"/ loading='lazy'></a><div class="content"><a class="title" href="/posts/Hexo-Blog/" title="Hexo-Blog">Hexo-Blog</a><time datetime="2026-10-25T07:03:59.000Z" title="发表于 2026-10-25 15:03:59">2026-10-25</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/posts/hello-world/" title="Hello World"><img src="/img/covers/lagoon.svg" onerror="this.onerror=null;this.src='/img/cover-fallback.svg'" alt="Hello World"/ loading='lazy'></a><div class="content"><a class="title" href="/posts/hello-world/" title="Hello World">Hello World</a><time datetime="2026-10-25T04:00:00.000Z" title="发表于 2026-10-25 12:00:00">2026-10-25</time></div></div></div></div></div></div></main><footer id="footer"><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2026 By AIBernard</span><span class="framework-info"><span>框架 </span><a target="_blank" rel="noopener" href="https://hexo.io">Hexo 7.3.0</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly 5.6.0</a></span></div><div class="footer_custom_text">保持好奇，持续记录。</div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js?v=5.6.0"></script><script src="/js/main.js?v=5.6.0"></script><script src="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.14/dist/fancybox/fancybox.umd.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><div class="js-pjax"><script>(() => {
+  const parseViewBox = viewBox => {
+    if (!viewBox) return null
+    const parts = viewBox.trim().split(/[\s,]+/).map(n => Number(n))
+    if (parts.length !== 4 || parts.some(n => Number.isNaN(n))) return null
+    return parts
+  }
+
+  const getSvgViewBox = svg => {
+    const attr = parseViewBox(svg.getAttribute('viewBox'))
+    if (attr) return attr
+
+    // Fallback: use bbox to build a viewBox
+    try {
+      const bbox = svg.getBBox()
+      if (bbox && bbox.width && bbox.height) return [bbox.x, bbox.y, bbox.width, bbox.height]
+    } catch (e) {
+      // getBBox may fail on some edge cases; ignore
+    }
+
+    const w = Number(svg.getAttribute('width')) || 0
+    const h = Number(svg.getAttribute('height')) || 0
+    if (w > 0 && h > 0) return [0, 0, w, h]
+    return [0, 0, 100, 100]
+  }
+
+  const setSvgViewBox = (svg, vb) => {
+    svg.setAttribute('viewBox', `${vb[0]} ${vb[1]} ${vb[2]} ${vb[3]}`)
+  }
+
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
+
+  const openSvgInNewTab = ({ source, initViewBox }) => {
+    const getClonedSvg = () => {
+      if (typeof source === 'string') {
+        const template = document.createElement('template')
+        template.innerHTML = source.trim()
+        const svg = template.content.querySelector('svg')
+        return svg ? svg.cloneNode(true) : null
+      }
+      if (source && typeof source.cloneNode === 'function') {
+        return source.cloneNode(true)
+      }
+      return null
+    }
+
+    const clone = getClonedSvg()
+    if (!clone) return
+    if (initViewBox && initViewBox.length === 4) {
+      clone.setAttribute('viewBox', initViewBox.join(' '))
+    }
+    if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    if (!clone.getAttribute('xmlns:xlink') && clone.innerHTML.includes('xlink:')) {
+      clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink')
+    }
+    // inject background to match current theme
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark'
+    const bg = getComputedStyle(document.body).backgroundColor || (isDark ? '#1e1e1e' : '#ffffff')
+    if (!clone.style.background) clone.style.background = bg
+
+    const serializer = new XMLSerializer()
+    const svgSource = serializer.serializeToString(clone)
+    const htmlSource = `<!doctype html><html><head><meta charset="utf-8" />
+      <style>
+        html, body { width: 100%; height: 100%; margin: 0; display: flex; align-items: center; justify-content: center; background: ${bg}; }
+        svg { max-width: 100%; max-height: 100%; height: auto; width: auto; }
+      </style>
+      </head><body>${svgSource}</body></html>`
+    const blob = new Blob([htmlSource], { type: 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    window.open(url, '_blank', 'noopener')
+
+    setTimeout(() => URL.revokeObjectURL(url), 5000)
+  }
+
+  const attachMermaidViewerButton = wrap => {
+    let btn = wrap.querySelector('.mermaid-open-btn')
+    if (!btn) {
+      btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'mermaid-open-btn'
+      wrap.appendChild(btn)
+    }
+
+    btn.innerHTML = '<i class="fa fa-search fa-fw" aria-hidden="true"></i>'
+
+    if (!btn.__mermaidViewerBound) {
+      btn.addEventListener('click', e => {
+        e.preventDefault()
+        e.stopPropagation()
+        const svg = wrap.__mermaidOriginalSvg || wrap.querySelector('svg')
+        if (!svg) return
+        const initViewBox = wrap.__mermaidInitViewBox
+        openSvgInNewTab({ source: svg, initViewBox })
+      })
+      btn.__mermaidViewerBound = true
+    }
+  }
+
+  // Zoom around a point (px, py) in the SVG viewport (in viewBox coordinates)
+  const zoomAtPoint = (vb, factor, px, py) => {
+    const w = vb[2] * factor
+    const h = vb[3] * factor
+    const nx = px - (px - vb[0]) * factor
+    const ny = py - (py - vb[1]) * factor
+    return [nx, ny, w, h]
+  }
+
+  const initMermaidGestures = wrap => {
+    // Clean up previous event listeners and pending frames
+    if (wrap.__mermaidAbortController) {
+      wrap.__mermaidAbortController.abort()
+      if (wrap.__mermaidRafId) cancelAnimationFrame(wrap.__mermaidRafId)
+    }
+    const ac = new AbortController()
+    wrap.__mermaidAbortController = ac
+    const svg = wrap.querySelector('svg')
+    if (!svg) return
+
+    // Ensure viewBox exists so gestures always work
+    const initVb = getSvgViewBox(svg)
+    wrap.__mermaidInitViewBox = initVb
+    wrap.__mermaidCurViewBox = initVb.slice()
+    setSvgViewBox(svg, initVb)
+    // Disable default gestures to prevent scroll chaining and pinch-zoom penetration in Chrome
+    svg.style.touchAction = 'none'
+
+    // Cache BoundingClientRect, throttled on scroll to reduce reflow
+    let cachedRect = svg.getBoundingClientRect()
+    let rectDirty = false
+    const markRectDirty = () => { rectDirty = true }
+    window.addEventListener('resize', markRectDirty, { signal: ac.signal })
+    window.addEventListener('scroll', markRectDirty, { signal: ac.signal, capture: true })
+    const getRect = () => {
+      if (rectDirty) {
+        cachedRect = svg.getBoundingClientRect()
+        rectDirty = false
+      }
+      return cachedRect
+    }
+
+    // Precompute clamp bounds from initial viewBox
+    const minW = initVb[2] * 0.1
+    const maxW = initVb[2] * 10
+    const minH = initVb[3] * 0.1
+    const maxH = initVb[3] * 10
+    const clampVb = vb => {
+      const out = vb.slice()
+      out[2] = clamp(out[2], minW, maxW)
+      out[3] = clamp(out[3], minH, maxH)
+      return out
+    }
+
+    // Throttle DOM updates using requestAnimationFrame
+    let pendingVb = null
+    let rafId = null
+    const applyVb = () => {
+      if (pendingVb) {
+        wrap.__mermaidCurViewBox = pendingVb
+        setSvgViewBox(svg, pendingVb)
+        pendingVb = null
+      }
+      rafId = null
+      wrap.__mermaidRafId = null
+    }
+    const setCurVb = vb => {
+      pendingVb = clampVb(vb)
+      if (!rafId) {
+        rafId = requestAnimationFrame(applyVb)
+        wrap.__mermaidRafId = rafId
+      }
+    }
+
+    const state = {
+      pointers: new Map(),
+      startVb: null,
+      startDist: 0,
+      lastPointerX: 0,
+      lastPointerY: 0
+    }
+
+    const onPointerDown = e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      svg.setPointerCapture(e.pointerId)
+      const curVb = wrap.__mermaidCurViewBox
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (state.pointers.size === 1) {
+        state.startVb = curVb.slice()
+        state.lastPointerX = e.clientX
+        state.lastPointerY = e.clientY
+      } else if (state.pointers.size === 2) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        state.startDist = Math.hypot(dx, dy)
+        state.startVb = curVb.slice()
+      }
+    }
+
+    const onPointerMove = e => {
+      if (!state.pointers.has(e.pointerId)) return
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      if (state.pointers.size === 1 && state.startVb) {
+        const p = state.pointers.values().next().value
+        const dxClient = p.x - state.lastPointerX
+        const dyClient = p.y - state.lastPointerY
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+        const dx = dxClient * (curVb[2] / rect.width)
+        const dy = dyClient * (curVb[3] / rect.height)
+        setCurVb([curVb[0] - dx, curVb[1] - dy, curVb[2], curVb[3]])
+        return
+      }
+      if (state.pointers.size === 2 && state.startVb && state.startDist > 0) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        const dist = Math.hypot(dx, dy)
+        if (!dist) return
+        const factor = state.startDist / dist
+        const cx = (pts[0].x + pts[1].x) / 2
+        const cy = (pts[0].y + pts[1].y) / 2
+        const px = curVb[0] + (cx - rect.left) * (curVb[2] / rect.width)
+        const py = curVb[1] + (cy - rect.top) * (curVb[3] / rect.height)
+        setCurVb(zoomAtPoint(state.startVb, factor, px, py))
+      }
+    }
+
+    const onPointerUpOrCancel = e => {
+      // Release PointerCapture to avoid event capture anomalies
+      if (svg.hasPointerCapture && svg.hasPointerCapture(e.pointerId)) {
+        svg.releasePointerCapture(e.pointerId)
+      }
+      state.pointers.delete(e.pointerId)
+      if (state.pointers.size === 0) {
+        state.startVb = null
+        state.startDist = 0
+      } else if (state.pointers.size === 1) {
+        const p = state.pointers.values().next().value
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+      }
+    }
+
+    const onWheel = e => {
+      // Prevent event bubbling from triggering external scroll
+      e.preventDefault()
+      e.stopPropagation()
+      // Normalize deltaY across deltaMode (Chrome uses pixels, Safari uses lines)
+      let delta = e.deltaY
+      if (e.deltaMode === 1) delta *= 16
+      else if (e.deltaMode === 2) delta *= 400
+
+      // Continuous zoom factor: smoother than fixed 1.1/0.9 steps
+      const zoomFactor = Math.pow(1.001, delta)
+
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      const px = curVb[0] + (e.clientX - rect.left) * (curVb[2] / rect.width)
+      const py = curVb[1] + (e.clientY - rect.top) * (curVb[3] / rect.height)
+      setCurVb(zoomAtPoint(curVb, zoomFactor, px, py))
+    }
+
+    const onDblClick = () => {
+      const init = wrap.__mermaidInitViewBox
+      if (init) setCurVb(init)
+    }
+
+    svg.addEventListener('pointerdown', onPointerDown, { signal: ac.signal })
+    svg.addEventListener('pointermove', onPointerMove, { signal: ac.signal })
+    svg.addEventListener('pointerup', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('pointercancel', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('wheel', onWheel, { passive: false, signal: ac.signal })
+    svg.addEventListener('dblclick', onDblClick, { signal: ac.signal })
+  }
+
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      // Clean up event listeners before removing old SVG
+      if (item.__mermaidAbortController) {
+        item.__mermaidAbortController.abort()
+      }
+      const oldSvg = item.querySelector('svg')
+      if (oldSvg) oldSvg.remove()
+      let config = {}
+      try {
+        config = mermaidSrc.dataset.config ? JSON.parse(mermaidSrc.dataset.config) : {}
+      } catch (e) {
+        console.warn('[mermaid] failed to parse dataset.config:', e)
+      }
+      if (!config.theme) {
+        config.theme = theme
+      }
+      const mermaidThemeConfig = `%%{init: ${JSON.stringify(config)}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+        if (true) initMermaidGestures(item)
+        item.__mermaidOriginalSvg = svg
+        if (true) attachMermaidViewerButton(item)
+      }
+
+      const handleError = err => {
+        console.error(`[mermaid] render failed for block #${index}:`, err)
+        const errorEl = document.createElement('div')
+        errorEl.className = 'mermaid-error'
+        errorEl.textContent = `Mermaid render error: ${err.message || err}`
+        mermaidSrc.insertAdjacentElement('afterend', errorEl)
+      }
+
+      try {
+        const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+        // mermaid v9 and v10 compatibility
+        if (typeof renderFn === 'string') {
+          renderMermaid(renderFn)
+        } else {
+          renderFn.then(({ svg }) => renderMermaid(svg)).catch(handleError)
+        }
+      } catch (err) {
+        handleError(err)
+      }
+    })
+  }
+
+  const codeToMermaid = $article => {
+    const codeMermaidEle = $article.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    const $article = document.getElementById('article-container')
+    if (!$article) return
+
+    if (false) codeToMermaid($article)
+    const $mermaid = $article.querySelectorAll('.mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@11.16.0/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script></div><script src="/js/custom.js" defer></script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><i class="fas fa-spinner fa-pulse" id="loading-status" hidden="hidden"></i><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="local-search-input"><input placeholder="搜索文章..." type="text"/></div><hr/><div id="local-search-results"></div><div class="ais-Pagination" id="local-search-pagination" style="display:none;"><ul class="ais-Pagination-list"></ul></div><div id="local-search-stats"></div></div><div id="search-mask"></div><script src="/js/search/local-search.js?v=5.6.0"></script></div></div></body></html>

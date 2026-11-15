@@ -343,6 +343,20 @@ a {
   height: 960px;
 }
 
+.python-demo-frame {
+  display: block;
+  width: 100%;
+  margin: 1.6rem 0 2rem;
+  background: var(--blog-surface-solid);
+  border: 1px solid var(--blog-border);
+  border-radius: 16px;
+  box-shadow: var(--blog-shadow);
+}
+
+.banker-demo {
+  height: 1120px;
+}
+
 #article-container blockquote {
   border-radius: 0 10px 10px 0;
 }
@@ -498,6 +512,10 @@ figure.highlight {
 
   .clap-attribute-demo {
     height: 1300px;
+  }
+
+  .banker-demo {
+    height: 1860px;
   }
 }
 
