@@ -6,7 +6,7 @@
 title: AIBernard
 subtitle: '记录技术、思考与生活'
 description: 'AIBernard 的个人博客，记录技术实践、学习笔记与生活思考。'
-keywords: [AIBernard, Hexo, Butterfly, 前端, 技术博客]
+keywords: [AIBernard, Hexo, 前端, 技术博客]
 author: AIBernard
 language: zh-CN
 timezone: 'Asia/Shanghai'
@@ -30,6 +30,7 @@ code_dir: downloads/code
 i18n_dir: :lang
 skip_render:
   - 'img/clap/*.html'
+  - 'img/python-concurrency/*.html'
 
 # Writing
 new_post_name: :title.md # File name of new posts
