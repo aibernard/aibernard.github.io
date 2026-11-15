@@ -51,7 +51,9 @@
   };
 
   const fitEmbeddedDemos = () => {
-    document.querySelectorAll('.clap-demo-frame').forEach((frame) => {
+    const embeddedFrameSelector = '.clap-demo-frame, .python-demo-frame';
+
+    document.querySelectorAll(embeddedFrameSelector).forEach((frame) => {
       let observer;
       let lastHeight = 0;
 
@@ -93,7 +95,7 @@
     });
 
     window.addEventListener('resize', () => {
-      document.querySelectorAll('.clap-demo-frame').forEach((frame) => {
+      document.querySelectorAll(embeddedFrameSelector).forEach((frame) => {
         frame.dispatchEvent(new Event('clap:fit'));
       });
     }, { passive: true });

@@ -309,6 +309,15 @@ pjax:
 
 instantpage: true
 
+mermaid:
+  enable: true
+  code_write: false
+  theme:
+    light: default
+    dark: dark
+  open_in_new_tab: true
+  zoom_pan: true
+
 lazyload:
   enable: true
   native: true
