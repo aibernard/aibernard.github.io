@@ -1,5 +1,8 @@
 ---
 title: Android启动专题：Bootloader
+permalink: posts/android-bootloader/
+redirect_from:
+  - posts/Android启动专题：Bootloader/
 date: 2026-11-15 17:49:11
 updated: 2026-12-02 10:47:12
 tags: [Android, Linux, Bootloader, ARM64]

@@ -142,11 +142,16 @@ url: https://aibernard.github.io
 permalink: posts/:title/
 ```
 
-当前文章 URL 形如：
+上面的 `posts/:title/` 是旧文章的默认规则。这里的 `:title` 取 Markdown 文件名。新建文章和草稿时，仓库会写入独立的 `permalink` 字段，例如：
 
-```text
-https://aibernard.github.io/posts/Hexo-Blog/
+```yaml
+title: Android 启动专题：Bootloader
+permalink: posts/android-bootloader/
 ```
+
+公开网址是 `https://aibernard.github.io/posts/android-bootloader/`。标题和 Markdown 文件名可以使用中文。文章发布后应保留 `permalink`，改标题或整理文件名时也可以沿用原网址。若移动文章文件，请同步移动与它同名的配图目录。
+
+确实需要迁移已公开的普通文章时，在修改 `permalink` 的同时，把旧路径加到 `redirect_from` 列表。路径以 `posts/` 开头、以 `/` 结尾，直接填写原来的中文字符也可以。Hexo 会在旧地址生成跳转页，并为文章配图保留旧地址。归档、站内搜索和站点地图使用新地址。
 
 如果博客部署在 `username.github.io/project` 子路径下，`url` 必须包含子路径，例如：
 
@@ -155,18 +160,6 @@ url: https://username.github.io/project
 ```
 
 否则 CSS、搜索索引和内部链接可能指向错误根路径。
-
-永久链接一旦被搜索引擎收录或分享，不建议频繁修改。可用变量包括：
-
-```yaml
-permalink: :year/:month/:day/:title/
-```
-
-或：
-
-```yaml
-permalink: posts/:title/
-```
 
 ### 4.3 文章与渲染
 
@@ -975,34 +968,37 @@ const isCommandK =
 
 ## 8. 内容与 front-matter
 
-### 创建文章：
+### 创建文章和草稿
 
-仅创建草稿：
-```powershell
-hexo new draft "Rust Clap学习"
-```
-
-默认情况下，草稿不会像正式文章一样直接进入网站。
-
-你可以运行：
+用 `--url-slug` 为网址选一个简短的英文名称。以小写英文字母开头，使用小写字母、数字和单个连字符。每篇文章的永久链接应唯一。
 
 ```powershell
-hexo --draft server
+hexo new "Android启动专题：内核入口" --url-slug android-kernel-entry
+hexo new --draft "内核入口笔记" --url-slug kernel-entry-notes
 ```
 
-如果想将草稿转为正式文章，可以执行：
+第一条创建正式文章，网址是 `/posts/android-kernel-entry/`。第二条创建草稿，也可以写成 `hexo new draft "内核入口笔记" --url-slug kernel-entry-notes`。省略 `--url-slug` 时，例如 `hexo new "一篇中文随笔"`，命令仍会写入固定的 `/posts/post-<编号>/` 英文网址。
+
+如果还想单独指定 Markdown 文件名，可加 `--path`。
 
 ```powershell
-hexo publish "Rust Clap学习"
+hexo new "对外显示的中文标题" --path "内部整理文件名.md" --url-slug topic-notes
 ```
 
+草稿可以用 `hexo --draft server` 在本地预览。转为正式文章时，给 `hexo publish` 传草稿的文件名，去掉 `.md` 后缀。命令会保留建文时写入的 `permalink`。
 
+```powershell
+hexo publish "内核入口笔记"
+```
 
-文章示例：
+手工创建 Markdown 时，可以直接写 `permalink: posts/topic-notes/`。
+
+### 文章示例
 
 ```yaml
 ---
 title: 文章标题
+permalink: posts/example-post/
 date: 2026-10-25 15:03:59
 updated: 2026-10-26 09:00:00
 tags: [Hexo, Frontend]
@@ -1019,6 +1015,8 @@ comments: false
 | 字段 | 作用 |
 | --- | --- |
 | `title` | 页面标题 |
+| `permalink` | 公开文章路径，例如 `posts/example-post/` |
+| `redirect_from` | 迁移时保留的旧路径列表 |
 | `date` | 创建时间 |
 | `updated` | 更新时间 |
 | `tags` | 标签，多个可并列 |
@@ -1028,12 +1026,6 @@ comments: false
 | `top_img` | 文章头图；`false` 禁用 |
 | `comments` | 单篇评论开关 |
 | `sticky` | 置顶权重 |
-
-新建文章：
-
-```powershell
-hexo new "文章标题"
-```
 
 新建独立页面：
 

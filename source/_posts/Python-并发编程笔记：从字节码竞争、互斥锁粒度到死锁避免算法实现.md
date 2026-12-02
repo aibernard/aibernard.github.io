@@ -1,5 +1,8 @@
 ---
 title: 深入字节码与 OS 调度看透 Python 并发与死锁
+permalink: posts/python-concurrency-and-deadlocks/
+redirect_from:
+  - posts/Python-并发编程笔记：从字节码竞争、互斥锁粒度到死锁避免算法实现/
 date: 2026-11-10 13:44:45
 updated: 2026-12-02 00:00:00
 tags: [Python, 并发, 多线程, GIL, 死锁, 银行家算法, asyncio]
