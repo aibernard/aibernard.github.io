@@ -16,6 +16,11 @@ const previewWidths = [480, 960, 1600];
 const cache = new Map();
 let notes = [];
 
+// Hexo prefixes explicit permalinks with a slash. Generators consume relative paths.
+hexo.extend.filter.register('post_permalink', route => {
+  if (typeof route === 'string' && route.startsWith('/photography/')) return route.slice(1);
+}, 20);
+
 function escape(value) {
   return String(value).replace(/[&<>"']/g, char => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
