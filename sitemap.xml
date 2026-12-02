@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+<url><loc>https://aibernard.github.io/index.html</loc></url>
+<url><loc>https://aibernard.github.io/posts/android-bootloader/index.html</loc><lastmod>2026-12-02</lastmod></url>
+<url><loc>https://aibernard.github.io/posts/android-start-kernel/index.html</loc><lastmod>2026-11-16</lastmod></url>
+<url><loc>https://aibernard.github.io/posts/python-concurrency-and-deadlocks/index.html</loc><lastmod>2026-12-02</lastmod></url>
+<url><loc>https://aibernard.github.io/posts/rust-Clap/index.html</loc><lastmod>2026-12-01</lastmod></url>
+<url><loc>https://aibernard.github.io/posts/Hexo-Blog/index.html</loc><lastmod>2026-10-25</lastmod></url>
+<url><loc>https://aibernard.github.io/posts/hello-world/index.html</loc><lastmod>2026-10-25</lastmod></url>
+<url><loc>https://aibernard.github.io/photography/blue-hour-grade/index.html</loc><lastmod>2026-12-02</lastmod><image:image><image:loc>https://aibernard.github.io/img/photography/blue-hour-grade/blue-hour.png</image:loc></image:image></url>
+<url><loc>https://aibernard.github.io/photography/window-light-study/index.html</loc><lastmod>2026-12-02</lastmod><image:image><image:loc>https://aibernard.github.io/img/photography/window-light-study/window-light.png</image:loc></image:image></url>
+<url><loc>https://aibernard.github.io/photography/mist-on-li-river/index.html</loc><lastmod>2026-12-02</lastmod><image:image><image:loc>https://aibernard.github.io/img/photography/mist-on-li-river/river-dawn.png</image:loc></image:image><image:image><image:loc>https://aibernard.github.io/img/photography/mist-on-li-river/river-raft.png</image:loc></image:image></url>
+<url><loc>https://aibernard.github.io/categories/index.html</loc><lastmod>2026-10-25</lastmod></url>
+<url><loc>https://aibernard.github.io/about/index.html</loc><lastmod>2026-10-25</lastmod></url>
+<url><loc>https://aibernard.github.io/photography/index.html</loc><lastmod>2026-12-02</lastmod></url>
+<url><loc>https://aibernard.github.io/tags/index.html</loc><lastmod>2026-10-25</lastmod></url>
+</urlset>

@@ -1,0 +1,152 @@
+.boot-lab {
+  --boot-bg: #f2f7fb;
+  --boot-panel: #fff;
+  --boot-border: #c6d8e6;
+  --boot-text: #182d3d;
+  --boot-muted: #425d71;
+  --boot-accent: #175986;
+  --boot-selected: #d5eafa;
+  --boot-ready: #235b43;
+  --boot-ready-bg: #e6f4ec;
+  --boot-blocked: #7b3d0d;
+  --boot-blocked-bg: #fff0dd;
+  margin-block: 1.35rem;
+  padding: clamp(0.8rem, 2.5vw, 1.35rem);
+  border: 1px solid var(--boot-border);
+  border-radius: 12px;
+  background: var(--boot-bg);
+  color: var(--boot-text);
+  line-height: 1.6;
+}
+
+[data-theme="dark"] .boot-lab {
+  --boot-bg: #172431;
+  --boot-panel: #202f3d;
+  --boot-border: #496278;
+  --boot-text: #e7f1f8;
+  --boot-muted: #bdcfde;
+  --boot-accent: #a9d8ff;
+  --boot-selected: #304b62;
+  --boot-ready: #bde8cd;
+  --boot-ready-bg: #233b34;
+  --boot-blocked: #ffca9b;
+  --boot-blocked-bg: #452f21;
+  color-scheme: dark;
+}
+
+.boot-lab [hidden] { display: none !important; }
+#article-container a[id^="boot-"] { scroll-margin-top: 78px; }
+
+#article-container .boot-lab h3 {
+  margin: 0 0 0.55rem;
+  color: var(--boot-text);
+  font-size: 1.12rem;
+  line-height: 1.45;
+}
+
+#article-container .boot-lab h3::before { content: none; }
+
+#article-container .boot-lab p { margin: 0 0 0.75rem; }
+
+.boot-lab button, .boot-lab select {
+  max-width: 100%;
+  min-height: 2.35rem;
+  padding: 0.3rem 0.65rem;
+  border: 1px solid var(--boot-border);
+  border-radius: 7px;
+  background: var(--boot-panel);
+  color: var(--boot-text);
+  font: inherit;
+  line-height: 1.4;
+  text-align: start;
+}
+
+.boot-lab button:enabled, .boot-lab select, .boot-lab label:has(input) { cursor: pointer; }
+.boot-lab button:enabled:hover { border-color: var(--boot-accent); }
+.boot-lab button:disabled { opacity: 0.54; }
+
+.boot-lab :is(button, select, a, input):focus-visible {
+  outline: 2px solid var(--boot-accent);
+  outline-offset: 2px;
+}
+
+.boot-lab button[aria-current="step"] {
+  border-color: var(--boot-accent);
+  background: var(--boot-selected);
+  color: var(--boot-accent);
+  font-weight: 650;
+}
+
+.boot-phase-nav, .boot-phase-actions, .boot-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.boot-phase-nav button, .boot-phase-actions { font-size: 0.91rem; }
+.boot-phase-actions { justify-content: space-between; color: var(--boot-muted); }
+
+#article-container .boot-timeline { margin: 0; padding-inline-start: 1.55rem; }
+#article-container .boot-timeline > li { padding-block: 0.4rem; }
+#article-container .boot-timeline p { margin: 0.25rem 0; }
+.boot-timeline a { color: var(--boot-accent); text-decoration: underline; }
+
+#article-container .boot-timeline-active .boot-timeline {
+  margin-block: 0.8rem;
+  padding: 0.65rem 0.85rem;
+  border-inline-start: 3px solid var(--boot-accent);
+  background: var(--boot-panel);
+  list-style: none;
+}
+
+#article-container .boot-timeline-active .boot-timeline > li { margin: 0; list-style: none; }
+
+.boot-controls label {
+  display: flex;
+  align-items: center;
+  gap: 0.38rem;
+  min-height: 2.35rem;
+  padding: 0.25rem 0.55rem;
+  border: 1px solid var(--boot-border);
+  border-radius: 7px;
+  background: var(--boot-panel);
+}
+
+.boot-controls input { margin: 0; accent-color: var(--boot-accent); }
+
+#article-container .boot-lab .boot-result {
+  margin: 0.75rem 0 0;
+  padding: 0.5rem 0.65rem;
+  border-radius: 7px;
+  background: var(--boot-panel);
+}
+
+#article-container .boot-lab [data-state="ready"] { color: var(--boot-ready); background: var(--boot-ready-bg); }
+#article-container .boot-lab [data-state="blocked"] { color: var(--boot-blocked); background: var(--boot-blocked-bg); }
+#article-container .boot-lab [data-state="active"] { border-color: var(--boot-accent); background: var(--boot-selected); }
+
+.boot-memory-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 0.55rem; }
+
+.boot-memory-map, .boot-slot-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+
+.boot-memory-map > div, .boot-slot-grid > div {
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--boot-border);
+  border-radius: 7px;
+  background: var(--boot-panel);
+}
+
+.boot-memory-map dt, .boot-slot-grid strong { font-weight: 650; }
+.boot-memory-map dd, .boot-slot-grid span { display: block; margin: 0.16rem 0 0; font-size: 0.91rem; }
+
+@media (max-width: 540px) {
+  .boot-memory-map { grid-template-columns: minmax(0, 1fr); }
+  .boot-phase-actions { justify-content: start; }
+  .boot-phase-actions span { order: 1; flex-basis: 100%; }
+}

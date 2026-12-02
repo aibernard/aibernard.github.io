@@ -1,0 +1,736 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>Android启动专题：start_kernel | AIBernard</title><meta name="author" content="AIBernard"><meta name="copyright" content="AIBernard"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="head.S 在BootLoader的任务完成后，开始进入Linux的入口：head.S，接下来以arm64内核入口代码为例，讲解AArch64主CP正常启动路径。 已就绪条件在执行内核入口时，BootLoader已经准备好内核继续启动的最低条件。  CPU：主 CPU 正在执行，并已从 Bootloader 移交给 Linux 内核映像入口。此时执行的仍是内核最早期汇编，不是普通 C 内核初始化">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Android启动专题：start_kernel">
+<meta property="og:url" content="https://aibernard.github.io/posts/android-start-kernel/index.html">
+<meta property="og:site_name" content="AIBernard">
+<meta property="og:description" content="head.S 在BootLoader的任务完成后，开始进入Linux的入口：head.S，接下来以arm64内核入口代码为例，讲解AArch64主CP正常启动路径。 已就绪条件在执行内核入口时，BootLoader已经准备好内核继续启动的最低条件。  CPU：主 CPU 正在执行，并已从 Bootloader 移交给 Linux 内核映像入口。此时执行的仍是内核最早期汇编，不是普通 C 内核初始化">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://aibernard.github.io/img/covers/lagoon.svg">
+<meta property="article:published_time" content="2026-11-16T14:16:08.000Z">
+<meta property="article:modified_time" content="2026-11-16T14:16:08.000Z">
+<meta property="article:author" content="AIBernard">
+<meta property="article:tag" content="linux init android">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://aibernard.github.io/img/covers/lagoon.svg"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Android启动专题：start_kernel",
+  "url": "https://aibernard.github.io/posts/android-start-kernel/",
+  "image": "https://aibernard.github.io/img/covers/lagoon.svg",
+  "datePublished": "2026-11-16T14:16:08.000Z",
+  "dateModified": "2026-11-16T14:16:08.000Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "AIBernard",
+      "url": "https://github.com/aibernard"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon.svg"><link rel="canonical" href="https://aibernard.github.io/posts/android-start-kernel/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="stylesheet" href="/css/index.css?v=5.6.0"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.3.1/css/all.min.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.14/dist/fancybox/fancybox.min.css" media="print" onload="this.media='all'"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        const data = { value }
+
+        if (ttl != null) {
+          data.expiry = Date.now() + ttl * 86400000
+        }
+
+        localStorage.setItem(key, JSON.stringify(data))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return
+
+        try {
+          const data = JSON.parse(itemStr)
+
+          if (data.expiry && Date.now() > data.expiry) {
+            localStorage.removeItem(key)
+            return
+          }
+
+          return data.value
+        } catch {
+          localStorage.removeItem(key)
+        }
+      }
+    }
+
+    const scriptCache = new Map()
+    const cssCache = new Map()
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => {
+        if (scriptCache.has(url)) {
+          return scriptCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const script = document.createElement('script')
+
+          script.src = url
+          script.async = true
+
+          for (const key in attr) {
+            script.setAttribute(key, attr[key])
+          }
+
+          script.onload = resolve
+          script.onerror = reject
+
+          document.head.appendChild(script)
+        })
+
+        scriptCache.set(url, promise)
+
+        return promise
+      },
+      getCSS: (url, id) => {
+        if (cssCache.has(url)) {
+          return cssCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const link = document.createElement('link')
+
+          link.rel = 'stylesheet'
+          link.href = url
+
+          if (id) {
+            link.id = id
+          }
+
+          link.onload = resolve
+          link.onerror = reject
+
+          document.head.appendChild(link)
+        })
+
+        cssCache.set(url, promise)
+
+        return promise
+      },
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!false && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const metaThemeColor = document.querySelector('meta[name="theme-color"]')
+      const activateDarkMode = () => {
+        document.documentElement.dataset.theme = 'dark'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.dataset.theme = 'light'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const start = 18
+              const end = 6
+              const isNight =
+                start < end
+                    ? hour < start || hour >= end
+                    : hour >= start || hour < end
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', e => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.json","preload":true,"top_n_per_article":2,"unescape":false,"pagination":{"enable":true,"hitsPerPage":6},"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":500,"highlightFullpage":false,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'fancybox',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.13.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: true,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'Android启动专题：start_kernel',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link rel="stylesheet" href="/css/custom.css"><link rel="stylesheet" href="/css/photography.css"><meta name="generator" content="Hexo 7.3.0"></head><body><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/cover-fallback.svg'" alt="avatar"/ loading='lazy'></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">9</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">28</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">6</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-archive"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/photography/"><i class="fa-fw fas fa-camera"></i><span> 摄影</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="not-top-img fixed" id="page-header"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">AIBernard</span></a><a class="nav-page-title" href="/"><span class="site-name">Android启动专题：start_kernel</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-archive"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/photography/"><i class="fa-fw fas fa-camera"></i><span> 摄影</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav></header><main class="layout" id="content-inner"><div id="post"><div id="post-info"><h1 class="post-title">Android启动专题：start_kernel</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2026-11-16T14:16:08.000Z" title="发表于 2026-11-16 22:16:08">2026-11-16</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/Android/">Android</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">98k</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>5:26分钟</span></span></div></div></div><article class="container post-content" id="article-container"><div id="post-outdate-notice" data="{&quot;limitDay&quot;:365,&quot;messagePrev&quot;:&quot;最后更新于 &quot;,&quot;messageNext&quot;:&quot; 天前，文中的信息可能已经发生变化。&quot;,&quot;postUpdate&quot;:&quot;2026-11-16 22:16:08&quot;}" hidden></div><h1 id="head-S"><a href="#head-S" class="headerlink" title="head.S"></a>head.S</h1><p> 在BootLoader的任务完成后，开始进入Linux的入口：head.S，接下来以arm64内核入口代码为例，讲解AArch64主CP正常启动路径。</p>
+<h2 id="已就绪条件"><a href="#已就绪条件" class="headerlink" title="已就绪条件"></a>已就绪条件</h2><p>在执行内核入口时，BootLoader已经准备好内核继续启动的最低条件。</p>
+<ol>
+<li>CPU：主 CPU 正在执行，并已从 Bootloader 移交给 Linux 内核映像入口。此时执行的仍是内核最早期汇编，不是普通 C 内核初始化。</li>
+<li>DRAM：Bootloader 应已初始化内核会使用的 RAM，并把内核映像和 DTB 放入可用内存。否则内核无法正常取指或读取启动数据。</li>
+<li><strong>DTB 启动参数</strong>：AArch64 启动约定要求 <code>x0</code> 指向 DTB 的物理地址，<code>x1</code>、<code>x2</code>、<code>x3</code> 保留为 0。入口代码会保存这些参数，之后继续使用 DTB。</li>
+<li>MMU与缓存：MMU 关闭、D-cache 关闭，在Linux运行环境还没有准备好时，MMU还没有开启，页表等虚拟内存结构也没有准备好。</li>
+</ol>
+<h2 id="未就绪条件"><a href="#未就绪条件" class="headerlink" title="未就绪条件"></a>未就绪条件</h2><ol>
+<li>内核栈还不是普通C代码可直接依赖的完整运行环境。</li>
+<li>BSS<strong>尚未由这段启动路径清零。</strong> 它在进入 MMU 已开启的阶段后处理。</li>
+<li><strong>Linux 的内存管理、调度器、驱动初始化、文件系统和用户空间还没有完成初始化。</strong></li>
+<li><strong>设备树只作为启动数据提供。</strong> 这不代表 Linux 已经据此初始化了所有设备，也不代表设备驱动已经运行。</li>
+<li><strong>控制台也不保证可用。</strong> 早期串口输出取决于配置和平台支持，不能假设已经有正常的 Linux 控制台。</li>
+</ol>
+<h2 id="解析head-S"><a href="#解析head-S" class="headerlink" title="解析head.S"></a>解析head.S</h2><p>head.S的任务就是：**在没有 C 运行环境（无栈、无虚拟内存、无异常向量表）的环境里，亲手搭出虚拟内存与运行栈，把 CPU 平稳送进 C 语言入口 <code>start_kernel()</code>**。</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br><span class="line">55</span><br><span class="line">56</span><br><span class="line">57</span><br><span class="line">58</span><br><span class="line">59</span><br><span class="line">60</span><br><span class="line">61</span><br><span class="line">62</span><br><span class="line">63</span><br><span class="line">64</span><br><span class="line">65</span><br><span class="line">66</span><br><span class="line">67</span><br><span class="line">68</span><br><span class="line">69</span><br><span class="line">70</span><br><span class="line">71</span><br><span class="line">72</span><br><span class="line">73</span><br><span class="line">74</span><br><span class="line">75</span><br><span class="line">76</span><br><span class="line">77</span><br><span class="line">78</span><br><span class="line">79</span><br><span class="line">80</span><br><span class="line">81</span><br><span class="line">82</span><br><span class="line">83</span><br><span class="line">84</span><br><span class="line">85</span><br><span class="line">86</span><br><span class="line">87</span><br><span class="line">88</span><br><span class="line">89</span><br><span class="line">90</span><br><span class="line">91</span><br><span class="line">92</span><br><span class="line">93</span><br><span class="line">94</span><br><span class="line">95</span><br><span class="line">96</span><br><span class="line">97</span><br><span class="line">98</span><br><span class="line">99</span><br><span class="line">100</span><br><span class="line">101</span><br><span class="line">102</span><br><span class="line">103</span><br><span class="line">104</span><br><span class="line">105</span><br><span class="line">106</span><br><span class="line">107</span><br><span class="line">108</span><br><span class="line">109</span><br><span class="line">110</span><br><span class="line">111</span><br><span class="line">112</span><br><span class="line">113</span><br><span class="line">114</span><br><span class="line">115</span><br><span class="line">116</span><br><span class="line">117</span><br><span class="line">118</span><br><span class="line">119</span><br><span class="line">120</span><br><span class="line">121</span><br><span class="line">122</span><br><span class="line">123</span><br><span class="line">124</span><br><span class="line">125</span><br><span class="line">126</span><br><span class="line">127</span><br><span class="line">128</span><br><span class="line">129</span><br><span class="line">130</span><br><span class="line">131</span><br><span class="line">132</span><br><span class="line">133</span><br><span class="line">134</span><br><span class="line">135</span><br><span class="line">136</span><br><span class="line">137</span><br><span class="line">138</span><br><span class="line">139</span><br><span class="line">140</span><br><span class="line">141</span><br><span class="line">142</span><br><span class="line">143</span><br><span class="line">144</span><br><span class="line">145</span><br><span class="line">146</span><br><span class="line">147</span><br><span class="line">148</span><br><span class="line">149</span><br><span class="line">150</span><br><span class="line">151</span><br><span class="line">152</span><br><span class="line">153</span><br><span class="line">154</span><br><span class="line">155</span><br><span class="line">156</span><br><span class="line">157</span><br><span class="line">158</span><br><span class="line">159</span><br><span class="line">160</span><br><span class="line">161</span><br><span class="line">162</span><br><span class="line">163</span><br><span class="line">164</span><br><span class="line">165</span><br><span class="line">166</span><br><span class="line">167</span><br><span class="line">168</span><br><span class="line">169</span><br><span class="line">170</span><br><span class="line">171</span><br><span class="line">172</span><br><span class="line">173</span><br><span class="line">174</span><br><span class="line">175</span><br><span class="line">176</span><br><span class="line">177</span><br><span class="line">178</span><br><span class="line">179</span><br><span class="line">180</span><br><span class="line">181</span><br><span class="line">182</span><br><span class="line">183</span><br><span class="line">184</span><br><span class="line">185</span><br><span class="line">186</span><br><span class="line">187</span><br><span class="line">188</span><br><span class="line">189</span><br><span class="line">190</span><br><span class="line">191</span><br><span class="line">192</span><br><span class="line">193</span><br><span class="line">194</span><br><span class="line">195</span><br><span class="line">196</span><br><span class="line">197</span><br><span class="line">198</span><br><span class="line">199</span><br><span class="line">200</span><br><span class="line">201</span><br><span class="line">202</span><br><span class="line">203</span><br><span class="line">204</span><br><span class="line">205</span><br><span class="line">206</span><br><span class="line">207</span><br><span class="line">208</span><br><span class="line">209</span><br><span class="line">210</span><br><span class="line">211</span><br><span class="line">212</span><br><span class="line">213</span><br><span class="line">214</span><br><span class="line">215</span><br><span class="line">216</span><br><span class="line">217</span><br><span class="line">218</span><br><span class="line">219</span><br><span class="line">220</span><br><span class="line">221</span><br><span class="line">222</span><br><span class="line">223</span><br><span class="line">224</span><br><span class="line">225</span><br><span class="line">226</span><br><span class="line">227</span><br><span class="line">228</span><br><span class="line">229</span><br><span class="line">230</span><br><span class="line">231</span><br><span class="line">232</span><br><span class="line">233</span><br><span class="line">234</span><br><span class="line">235</span><br><span class="line">236</span><br><span class="line">237</span><br><span class="line">238</span><br><span class="line">239</span><br><span class="line">240</span><br><span class="line">241</span><br><span class="line">242</span><br><span class="line">243</span><br><span class="line">244</span><br><span class="line">245</span><br><span class="line">246</span><br><span class="line">247</span><br><span class="line">248</span><br><span class="line">249</span><br><span class="line">250</span><br><span class="line">251</span><br><span class="line">252</span><br><span class="line">253</span><br><span class="line">254</span><br><span class="line">255</span><br><span class="line">256</span><br><span class="line">257</span><br><span class="line">258</span><br><span class="line">259</span><br><span class="line">260</span><br><span class="line">261</span><br><span class="line">262</span><br><span class="line">263</span><br><span class="line">264</span><br><span class="line">265</span><br><span class="line">266</span><br><span class="line">267</span><br><span class="line">268</span><br><span class="line">269</span><br><span class="line">270</span><br><span class="line">271</span><br><span class="line">272</span><br><span class="line">273</span><br><span class="line">274</span><br><span class="line">275</span><br><span class="line">276</span><br><span class="line">277</span><br><span class="line">278</span><br><span class="line">279</span><br><span class="line">280</span><br><span class="line">281</span><br><span class="line">282</span><br><span class="line">283</span><br><span class="line">284</span><br><span class="line">285</span><br><span class="line">286</span><br><span class="line">287</span><br><span class="line">288</span><br><span class="line">289</span><br><span class="line">290</span><br><span class="line">291</span><br><span class="line">292</span><br><span class="line">293</span><br><span class="line">294</span><br><span class="line">295</span><br><span class="line">296</span><br><span class="line">297</span><br><span class="line">298</span><br><span class="line">299</span><br><span class="line">300</span><br><span class="line">301</span><br><span class="line">302</span><br><span class="line">303</span><br><span class="line">304</span><br><span class="line">305</span><br><span class="line">306</span><br><span class="line">307</span><br><span class="line">308</span><br><span class="line">309</span><br><span class="line">310</span><br><span class="line">311</span><br><span class="line">312</span><br><span class="line">313</span><br><span class="line">314</span><br><span class="line">315</span><br><span class="line">316</span><br><span class="line">317</span><br><span class="line">318</span><br><span class="line">319</span><br><span class="line">320</span><br><span class="line">321</span><br><span class="line">322</span><br><span class="line">323</span><br><span class="line">324</span><br><span class="line">325</span><br><span class="line">326</span><br><span class="line">327</span><br><span class="line">328</span><br><span class="line">329</span><br><span class="line">330</span><br><span class="line">331</span><br><span class="line">332</span><br><span class="line">333</span><br><span class="line">334</span><br><span class="line">335</span><br><span class="line">336</span><br><span class="line">337</span><br><span class="line">338</span><br><span class="line">339</span><br><span class="line">340</span><br><span class="line">341</span><br><span class="line">342</span><br><span class="line">343</span><br><span class="line">344</span><br><span class="line">345</span><br><span class="line">346</span><br><span class="line">347</span><br><span class="line">348</span><br><span class="line">349</span><br><span class="line">350</span><br><span class="line">351</span><br><span class="line">352</span><br><span class="line">353</span><br><span class="line">354</span><br><span class="line">355</span><br><span class="line">356</span><br><span class="line">357</span><br><span class="line">358</span><br><span class="line">359</span><br><span class="line">360</span><br><span class="line">361</span><br><span class="line">362</span><br><span class="line">363</span><br><span class="line">364</span><br><span class="line">365</span><br><span class="line">366</span><br><span class="line">367</span><br><span class="line">368</span><br><span class="line">369</span><br><span class="line">370</span><br><span class="line">371</span><br><span class="line">372</span><br><span class="line">373</span><br><span class="line">374</span><br><span class="line">375</span><br><span class="line">376</span><br><span class="line">377</span><br><span class="line">378</span><br><span class="line">379</span><br><span class="line">380</span><br><span class="line">381</span><br><span class="line">382</span><br><span class="line">383</span><br><span class="line">384</span><br><span class="line">385</span><br><span class="line">386</span><br><span class="line">387</span><br><span class="line">388</span><br><span class="line">389</span><br><span class="line">390</span><br><span class="line">391</span><br><span class="line">392</span><br><span class="line">393</span><br><span class="line">394</span><br><span class="line">395</span><br><span class="line">396</span><br><span class="line">397</span><br><span class="line">398</span><br><span class="line">399</span><br><span class="line">400</span><br><span class="line">401</span><br><span class="line">402</span><br><span class="line">403</span><br><span class="line">404</span><br><span class="line">405</span><br><span class="line">406</span><br><span class="line">407</span><br><span class="line">408</span><br><span class="line">409</span><br><span class="line">410</span><br><span class="line">411</span><br><span class="line">412</span><br><span class="line">413</span><br><span class="line">414</span><br><span class="line">415</span><br><span class="line">416</span><br><span class="line">417</span><br><span class="line">418</span><br><span class="line">419</span><br><span class="line">420</span><br><span class="line">421</span><br><span class="line">422</span><br><span class="line">423</span><br><span class="line">424</span><br><span class="line">425</span><br><span class="line">426</span><br><span class="line">427</span><br><span class="line">428</span><br><span class="line">429</span><br><span class="line">430</span><br><span class="line">431</span><br><span class="line">432</span><br><span class="line">433</span><br><span class="line">434</span><br><span class="line">435</span><br><span class="line">436</span><br><span class="line">437</span><br><span class="line">438</span><br><span class="line">439</span><br><span class="line">440</span><br><span class="line">441</span><br><span class="line">442</span><br><span class="line">443</span><br><span class="line">444</span><br><span class="line">445</span><br><span class="line">446</span><br><span class="line">447</span><br><span class="line">448</span><br><span class="line">449</span><br><span class="line">450</span><br><span class="line">451</span><br><span class="line">452</span><br><span class="line">453</span><br><span class="line">454</span><br><span class="line">455</span><br><span class="line">456</span><br><span class="line">457</span><br><span class="line">458</span><br><span class="line">459</span><br><span class="line">460</span><br><span class="line">461</span><br><span class="line">462</span><br><span class="line">463</span><br><span class="line">464</span><br><span class="line">465</span><br><span class="line">466</span><br><span class="line">467</span><br><span class="line">468</span><br><span class="line">469</span><br><span class="line">470</span><br><span class="line">471</span><br><span class="line">472</span><br><span class="line">473</span><br><span class="line">474</span><br><span class="line">475</span><br><span class="line">476</span><br><span class="line">477</span><br><span class="line">478</span><br><span class="line">479</span><br><span class="line">480</span><br><span class="line">481</span><br><span class="line">482</span><br><span class="line">483</span><br><span class="line">484</span><br><span class="line">485</span><br><span class="line">486</span><br><span class="line">487</span><br><span class="line">488</span><br><span class="line">489</span><br><span class="line">490</span><br><span class="line">491</span><br><span class="line">492</span><br><span class="line">493</span><br><span class="line">494</span><br><span class="line">495</span><br><span class="line">496</span><br><span class="line">497</span><br><span class="line">498</span><br><span class="line">499</span><br><span class="line">500</span><br><span class="line">501</span><br><span class="line">502</span><br><span class="line">503</span><br><span class="line">504</span><br><span class="line">505</span><br><span class="line">506</span><br><span class="line">507</span><br><span class="line">508</span><br><span class="line">509</span><br><span class="line">510</span><br><span class="line">511</span><br><span class="line">512</span><br><span class="line">513</span><br><span class="line">514</span><br><span class="line">515</span><br><span class="line">516</span><br><span class="line">517</span><br><span class="line">518</span><br><span class="line">519</span><br><span class="line">520</span><br><span class="line">521</span><br><span class="line">522</span><br><span class="line">523</span><br><span class="line">524</span><br><span class="line">525</span><br><span class="line">526</span><br><span class="line">527</span><br><span class="line">528</span><br><span class="line">529</span><br><span class="line">530</span><br><span class="line">531</span><br><span class="line">532</span><br><span class="line">533</span><br><span class="line">534</span><br><span class="line">535</span><br><span class="line">536</span><br><span class="line">537</span><br><span class="line">538</span><br><span class="line">539</span><br><span class="line">540</span><br><span class="line">541</span><br><span class="line">542</span><br><span class="line">543</span><br><span class="line">544</span><br><span class="line">545</span><br><span class="line">546</span><br><span class="line">547</span><br><span class="line">548</span><br><span class="line">549</span><br><span class="line">550</span><br><span class="line">551</span><br><span class="line">552</span><br><span class="line">553</span><br><span class="line">554</span><br><span class="line">555</span><br><span class="line">556</span><br><span class="line">557</span><br><span class="line">558</span><br><span class="line">559</span><br><span class="line">560</span><br><span class="line">561</span><br><span class="line">562</span><br><span class="line">563</span><br><span class="line">564</span><br><span class="line">565</span><br><span class="line">566</span><br><span class="line">567</span><br><span class="line">568</span><br><span class="line">569</span><br><span class="line">570</span><br><span class="line">571</span><br><span class="line">572</span><br><span class="line">573</span><br><span class="line">574</span><br><span class="line">575</span><br><span class="line">576</span><br><span class="line">577</span><br><span class="line">578</span><br><span class="line">579</span><br><span class="line">580</span><br><span class="line">581</span><br><span class="line">582</span><br><span class="line">583</span><br><span class="line">584</span><br><span class="line">585</span><br><span class="line">586</span><br><span class="line">587</span><br><span class="line">588</span><br><span class="line">589</span><br><span class="line">590</span><br><span class="line">591</span><br><span class="line">592</span><br><span class="line">593</span><br><span class="line">594</span><br><span class="line">595</span><br><span class="line">596</span><br><span class="line">597</span><br><span class="line">598</span><br><span class="line">599</span><br><span class="line">600</span><br><span class="line">601</span><br><span class="line">602</span><br><span class="line">603</span><br><span class="line">604</span><br><span class="line">605</span><br><span class="line">606</span><br><span class="line">607</span><br><span class="line">608</span><br><span class="line">609</span><br><span class="line">610</span><br><span class="line">611</span><br><span class="line">612</span><br><span class="line">613</span><br><span class="line">614</span><br><span class="line">615</span><br><span class="line">616</span><br><span class="line">617</span><br><span class="line">618</span><br><span class="line">619</span><br><span class="line">620</span><br><span class="line">621</span><br><span class="line">622</span><br><span class="line">623</span><br><span class="line">624</span><br><span class="line">625</span><br><span class="line">626</span><br><span class="line">627</span><br><span class="line">628</span><br><span class="line">629</span><br><span class="line">630</span><br><span class="line">631</span><br><span class="line">632</span><br><span class="line">633</span><br><span class="line">634</span><br><span class="line">635</span><br><span class="line">636</span><br><span class="line">637</span><br><span class="line">638</span><br><span class="line">639</span><br><span class="line">640</span><br><span class="line">641</span><br><span class="line">642</span><br><span class="line">643</span><br><span class="line">644</span><br><span class="line">645</span><br><span class="line">646</span><br><span class="line">647</span><br><span class="line">648</span><br><span class="line">649</span><br><span class="line">650</span><br><span class="line">651</span><br><span class="line">652</span><br><span class="line">653</span><br><span class="line">654</span><br><span class="line">655</span><br><span class="line">656</span><br><span class="line">657</span><br><span class="line">658</span><br><span class="line">659</span><br><span class="line">660</span><br><span class="line">661</span><br><span class="line">662</span><br><span class="line">663</span><br><span class="line">664</span><br><span class="line">665</span><br><span class="line">666</span><br><span class="line">667</span><br><span class="line">668</span><br><span class="line">669</span><br><span class="line">670</span><br><span class="line">671</span><br><span class="line">672</span><br><span class="line">673</span><br><span class="line">674</span><br><span class="line">675</span><br><span class="line">676</span><br><span class="line">677</span><br><span class="line">678</span><br><span class="line">679</span><br><span class="line">680</span><br><span class="line">681</span><br><span class="line">682</span><br><span class="line">683</span><br><span class="line">684</span><br><span class="line">685</span><br><span class="line">686</span><br><span class="line">687</span><br><span class="line">688</span><br><span class="line">689</span><br><span class="line">690</span><br><span class="line">691</span><br><span class="line">692</span><br><span class="line">693</span><br><span class="line">694</span><br><span class="line">695</span><br><span class="line">696</span><br><span class="line">697</span><br><span class="line">698</span><br><span class="line">699</span><br><span class="line">700</span><br><span class="line">701</span><br><span class="line">702</span><br><span class="line">703</span><br><span class="line">704</span><br><span class="line">705</span><br><span class="line">706</span><br><span class="line">707</span><br><span class="line">708</span><br><span class="line">709</span><br><span class="line">710</span><br><span class="line">711</span><br><span class="line">712</span><br><span class="line">713</span><br><span class="line">714</span><br><span class="line">715</span><br><span class="line">716</span><br><span class="line">717</span><br><span class="line">718</span><br><span class="line">719</span><br><span class="line">720</span><br><span class="line">721</span><br><span class="line">722</span><br><span class="line">723</span><br><span class="line">724</span><br><span class="line">725</span><br><span class="line">726</span><br><span class="line">727</span><br><span class="line">728</span><br><span class="line">729</span><br><span class="line">730</span><br><span class="line">731</span><br><span class="line">732</span><br><span class="line">733</span><br><span class="line">734</span><br><span class="line">735</span><br><span class="line">736</span><br><span class="line">737</span><br><span class="line">738</span><br><span class="line">739</span><br><span class="line">740</span><br><span class="line">741</span><br><span class="line">742</span><br><span class="line">743</span><br><span class="line">744</span><br><span class="line">745</span><br><span class="line">746</span><br><span class="line">747</span><br><span class="line">748</span><br><span class="line">749</span><br><span class="line">750</span><br><span class="line">751</span><br><span class="line">752</span><br><span class="line">753</span><br><span class="line">754</span><br><span class="line">755</span><br><span class="line">756</span><br><span class="line">757</span><br><span class="line">758</span><br><span class="line">759</span><br><span class="line">760</span><br><span class="line">761</span><br><span class="line">762</span><br><span class="line">763</span><br><span class="line">764</span><br><span class="line">765</span><br><span class="line">766</span><br><span class="line">767</span><br><span class="line">768</span><br><span class="line">769</span><br><span class="line">770</span><br><span class="line">771</span><br><span class="line">772</span><br><span class="line">773</span><br><span class="line">774</span><br><span class="line">775</span><br><span class="line">776</span><br><span class="line">777</span><br><span class="line">778</span><br><span class="line">779</span><br><span class="line">780</span><br><span class="line">781</span><br><span class="line">782</span><br><span class="line">783</span><br><span class="line">784</span><br><span class="line">785</span><br><span class="line">786</span><br><span class="line">787</span><br><span class="line">788</span><br><span class="line">789</span><br><span class="line">790</span><br><span class="line">791</span><br><span class="line">792</span><br><span class="line">793</span><br><span class="line">794</span><br><span class="line">795</span><br><span class="line">796</span><br><span class="line">797</span><br><span class="line">798</span><br><span class="line">799</span><br><span class="line">800</span><br><span class="line">801</span><br><span class="line">802</span><br><span class="line">803</span><br><span class="line">804</span><br><span class="line">805</span><br><span class="line">806</span><br><span class="line">807</span><br><span class="line">808</span><br><span class="line">809</span><br><span class="line">810</span><br><span class="line">811</span><br><span class="line">812</span><br><span class="line">813</span><br><span class="line">814</span><br><span class="line">815</span><br><span class="line">816</span><br><span class="line">817</span><br><span class="line">818</span><br><span class="line">819</span><br><span class="line">820</span><br><span class="line">821</span><br><span class="line">822</span><br><span class="line">823</span><br><span class="line">824</span><br><span class="line">825</span><br><span class="line">826</span><br><span class="line">827</span><br><span class="line">828</span><br><span class="line">829</span><br><span class="line">830</span><br><span class="line">831</span><br><span class="line">832</span><br><span class="line">833</span><br><span class="line">834</span><br><span class="line">835</span><br><span class="line">836</span><br><span class="line">837</span><br><span class="line">838</span><br><span class="line">839</span><br><span class="line">840</span><br><span class="line">841</span><br><span class="line">842</span><br><span class="line">843</span><br><span class="line">844</span><br><span class="line">845</span><br><span class="line">846</span><br><span class="line">847</span><br><span class="line">848</span><br><span class="line">849</span><br><span class="line">850</span><br><span class="line">851</span><br><span class="line">852</span><br><span class="line">853</span><br><span class="line">854</span><br><span class="line">855</span><br><span class="line">856</span><br><span class="line">857</span><br><span class="line">858</span><br><span class="line">859</span><br><span class="line">860</span><br><span class="line">861</span><br><span class="line">862</span><br><span class="line">863</span><br><span class="line">864</span><br><span class="line">865</span><br><span class="line">866</span><br><span class="line">867</span><br><span class="line">868</span><br><span class="line">869</span><br><span class="line">870</span><br><span class="line">871</span><br><span class="line">872</span><br><span class="line">873</span><br><span class="line">874</span><br><span class="line">875</span><br><span class="line">876</span><br><span class="line">877</span><br><span class="line">878</span><br><span class="line">879</span><br><span class="line">880</span><br><span class="line">881</span><br><span class="line">882</span><br><span class="line">883</span><br><span class="line">884</span><br><span class="line">885</span><br><span class="line">886</span><br><span class="line">887</span><br><span class="line">888</span><br></pre></td><td class="code"><pre><code class="hljs plaintext">#include &lt;linux/linkage.h&gt;<br>#include &lt;linux/init.h&gt;<br>#include &lt;linux/pgtable.h&gt;<br><br>#include &lt;asm/asm_pointer_auth.h&gt;<br>#include &lt;asm/assembler.h&gt;<br>#include &lt;asm/boot.h&gt;<br>#include &lt;asm/bug.h&gt;<br>#include &lt;asm/ptrace.h&gt;<br>#include &lt;asm/asm-offsets.h&gt;<br>#include &lt;asm/cache.h&gt;<br>#include &lt;asm/cputype.h&gt;<br>#include &lt;asm/el2_setup.h&gt;<br>#include &lt;asm/elf.h&gt;<br>#include &lt;asm/image.h&gt;<br>#include &lt;asm/kernel-pgtable.h&gt;<br>#include &lt;asm/kvm_arm.h&gt;<br>#include &lt;asm/memory.h&gt;<br>#include &lt;asm/pgtable-hwdef.h&gt;<br>#include &lt;asm/page.h&gt;<br>#include &lt;asm/scs.h&gt;<br>#include &lt;asm/smp.h&gt;<br>#include &lt;asm/sysreg.h&gt;<br>#include &lt;asm/thread_info.h&gt;<br>#include &lt;asm/virt.h&gt;<br><br>#include &quot;efi-header.S&quot;<br><br>#define __PHYS_OFFSET  KERNEL_START<br><br>#if (PAGE_OFFSET &amp; 0x1fffff) != 0<br>#error PAGE_OFFSET must be at least 2MB aligned<br>#endif<br><br>/*<br> * Kernel startup entry point.<br> * ---------------------------<br> *<br> * The requirements are:<br> *   MMU = off, D-cache = off, I-cache = on or off,<br> *   x0 = physical address to the FDT blob.<br> *<br> * This code is mostly position independent so you call this at<br> * __pa(PAGE_OFFSET).<br> *<br> * Note that the callee-saved registers are used for storing variables<br> * that are useful before the MMU is enabled. The allocations are described<br> * in the entry routines.<br> */<br>  __HEAD<br>  /*<br>   * DO NOT MODIFY. Image header expected by Linux boot-loaders.<br>   */<br>  efi_signature_nop			// special NOP to identity as PE/COFF executable<br>  b	primary_entry			// branch to kernel start, magic<br>  .quad	0				// Image load offset from start of RAM, little-endian<br>  le64sym	_kernel_size_le			// Effective size of kernel image, little-endian<br>  le64sym	_kernel_flags_le		// Informative flags, little-endian<br>  .quad	0				// reserved<br>  .quad	0				// reserved<br>  .quad	0				// reserved<br>  .ascii	ARM64_IMAGE_MAGIC		// Magic number<br>  .long	.Lpe_header_offset		// Offset to the PE header.<br><br>  __EFI_PE_HEADER<br><br>  __INIT<br><br>  /*<br>   * The following callee saved general purpose registers are used on the<br>   * primary lowlevel boot path:<br>   *<br>   *  Register   Scope                      Purpose<br>   *  x21        primary_entry() .. start_kernel()        FDT pointer passed at boot in x0<br>   *  x23        primary_entry() .. start_kernel()        physical misalignment/KASLR offset<br>   *  x28        __create_page_tables()                   callee preserved temp register<br>   *  x19/x20    __primary_switch()                       callee preserved temp registers<br>   *  x24        __primary_switch() .. relocate_kernel()  current RELR displacement<br>   */<br>SYM_CODE_START(primary_entry)<br>  bl	preserve_boot_args<br>  bl	init_kernel_el			// w0=cpu_boot_mode<br>  adrp	x23, __PHYS_OFFSET<br>  and	x23, x23, MIN_KIMG_ALIGN - 1	// KASLR offset, defaults to 0<br>  bl	set_cpu_boot_mode_flag<br>  bl	__create_page_tables<br>  /*<br>   * The following calls CPU setup code, see arch/arm64/mm/proc.S for<br>   * details.<br>   * On return, the CPU will be ready for the MMU to be turned on and<br>   * the TCR will have been set.<br>   */<br>  bl	__cpu_setup			// initialise processor<br>  b	__primary_switch<br>SYM_CODE_END(primary_entry)<br><br>/*<br> * Preserve the arguments passed by the bootloader in x0 .. x3<br> */<br>SYM_CODE_START_LOCAL(preserve_boot_args)<br>  mov	x21, x0				// x21=FDT<br><br>  adr_l	x0, boot_args			// record the contents of<br>  stp	x21, x1, [x0]			// x0 .. x3 at kernel entry<br>  stp	x2, x3, [x0, #16]<br><br>  dmb	sy				// needed before dc ivac with<br>            // MMU off<br><br>  add	x1, x0, #0x20			// 4 x 8 bytes<br>  b	dcache_inval_poc		// tail call<br>SYM_CODE_END(preserve_boot_args)<br><br>/*<br> * Macro to create a table entry to the next page.<br> *<br> *  tbl:	page table address<br> *  virt:	virtual address<br> *  shift:	#imm page table shift<br> *  ptrs:	#imm pointers per table page<br> *<br> * Preserves:  virt<br> * Corrupts:  ptrs, tmp1, tmp2<br> * Returns:  tbl -&gt; next level table page address<br> */<br>  .macro	create_table_entry, tbl, virt, shift, ptrs, tmp1, tmp2<br>  add	\tmp1, \tbl, #PAGE_SIZE<br>  phys_to_pte \tmp2, \tmp1<br>  orr	\tmp2, \tmp2, #PMD_TYPE_TABLE	// address of next table and entry type<br>  lsr	\tmp1, \virt, #\shift<br>  sub	\ptrs, \ptrs, #1<br>  and	\tmp1, \tmp1, \ptrs		// table index<br>  str	\tmp2, [\tbl, \tmp1, lsl #3]<br>  add	\tbl, \tbl, #PAGE_SIZE		// next level table page<br>  .endm<br><br>/*<br> * Macro to populate page table entries, these entries can be pointers to the next level<br> * or last level entries pointing to physical memory.<br> *<br> *  tbl:	page table address<br> *  rtbl:	pointer to page table or physical memory<br> *  index:	start index to write<br> *  eindex:	end index to write - [index, eindex] written to<br> *  flags:	flags for pagetable entry to or in<br> *  inc:	increment to rtbl between each entry<br> *  tmp1:	temporary variable<br> *<br> * Preserves:  tbl, eindex, flags, inc<br> * Corrupts:  index, tmp1<br> * Returns:  rtbl<br> */<br>  .macro populate_entries, tbl, rtbl, index, eindex, flags, inc, tmp1<br>.Lpe\@:  phys_to_pte \tmp1, \rtbl<br>  orr	\tmp1, \tmp1, \flags	// tmp1 = table entry<br>  str	\tmp1, [\tbl, \index, lsl #3]<br>  add	\rtbl, \rtbl, \inc	// rtbl = pa next level<br>  add	\index, \index, #1<br>  cmp	\index, \eindex<br>  b.ls	.Lpe\@<br>  .endm<br><br>/*<br> * Compute indices of table entries from virtual address range. If multiple entries<br> * were needed in the previous page table level then the next page table level is assumed<br> * to be composed of multiple pages. (This effectively scales the end index).<br> *<br> *  vstart:	virtual address of start of range<br> *  vend:	virtual address of end of range - we map [vstart, vend]<br> *  shift:	shift used to transform virtual address into index<br> *  ptrs:	number of entries in page table<br> *  istart:	index in table corresponding to vstart<br> *  iend:	index in table corresponding to vend<br> *  count:	On entry: how many extra entries were required in previous level, scales<br> *        our end index.<br> *    On exit: returns how many extra entries required for next page table level<br> *<br> * Preserves:  vstart, vend, shift, ptrs<br> * Returns:  istart, iend, count<br> */<br>  .macro compute_indices, vstart, vend, shift, ptrs, istart, iend, count<br>  lsr	\iend, \vend, \shift<br>  mov	\istart, \ptrs<br>  sub	\istart, \istart, #1<br>  and	\iend, \iend, \istart	// iend = (vend &gt;&gt; shift) &amp; (ptrs - 1)<br>  mov	\istart, \ptrs<br>  mul	\istart, \istart, \count<br>  add	\iend, \iend, \istart	// iend += count * ptrs<br>          // our entries span multiple tables<br><br>  lsr	\istart, \vstart, \shift<br>  mov	\count, \ptrs<br>  sub	\count, \count, #1<br>  and	\istart, \istart, \count<br><br>  sub	\count, \iend, \istart<br>  .endm<br><br>/*<br> * Map memory for specified virtual address range. Each level of page table needed supports<br> * multiple entries. If a level requires n entries the next page table level is assumed to be<br> * formed from n pages.<br> *<br> *  tbl:	location of page table<br> *  rtbl:	address to be used for first level page table entry (typically tbl + PAGE_SIZE)<br> *  vstart:	virtual address of start of range<br> *  vend:	virtual address of end of range - we map [vstart, vend - 1]<br> *  flags:	flags to use to map last level entries<br> *  phys:	physical address corresponding to vstart - physical memory is contiguous<br> *  pgds:	the number of pgd entries<br> *<br> * Temporaries:  istart, iend, tmp, count, sv - these need to be different registers<br> * Preserves:  vstart, flags<br> * Corrupts:  tbl, rtbl, vend, istart, iend, tmp, count, sv<br> */<br>  .macro map_memory, tbl, rtbl, vstart, vend, flags, phys, pgds, istart, iend, tmp, count, sv<br>  sub \vend, \vend, #1<br>  add \rtbl, \tbl, #PAGE_SIZE<br>  mov \sv, \rtbl<br>  mov \count, #0<br>  compute_indices \vstart, \vend, #PGDIR_SHIFT, \pgds, \istart, \iend, \count<br>  populate_entries \tbl, \rtbl, \istart, \iend, #PMD_TYPE_TABLE, #PAGE_SIZE, \tmp<br>  mov \tbl, \sv<br>  mov \sv, \rtbl<br><br>#if SWAPPER_PGTABLE_LEVELS &gt; 3<br>  compute_indices \vstart, \vend, #PUD_SHIFT, #PTRS_PER_PUD, \istart, \iend, \count<br>  populate_entries \tbl, \rtbl, \istart, \iend, #PMD_TYPE_TABLE, #PAGE_SIZE, \tmp<br>  mov \tbl, \sv<br>  mov \sv, \rtbl<br>#endif<br><br>#if SWAPPER_PGTABLE_LEVELS &gt; 2<br>  compute_indices \vstart, \vend, #SWAPPER_TABLE_SHIFT, #PTRS_PER_PMD, \istart, \iend, \count<br>  populate_entries \tbl, \rtbl, \istart, \iend, #PMD_TYPE_TABLE, #PAGE_SIZE, \tmp<br>  mov \tbl, \sv<br>#endif<br><br>  compute_indices \vstart, \vend, #SWAPPER_BLOCK_SHIFT, #PTRS_PER_PTE, \istart, \iend, \count<br>  bic \count, \phys, #SWAPPER_BLOCK_SIZE - 1<br>  populate_entries \tbl, \count, \istart, \iend, \flags, #SWAPPER_BLOCK_SIZE, \tmp<br>  .endm<br><br>/*<br> * Setup the initial page tables. We only setup the barest amount which is<br> * required to get the kernel running. The following sections are required:<br> *   - identity mapping to enable the MMU (low address, TTBR0)<br> *   - first few MB of the kernel linear mapping to jump to once the MMU has<br> *     been enabled<br> */<br>SYM_FUNC_START_LOCAL(__create_page_tables)<br>  mov	x28, lr<br><br>  /*<br>   * Invalidate the init page tables to avoid potential dirty cache lines<br>   * being evicted. Other page tables are allocated in rodata as part of<br>   * the kernel image, and thus are clean to the PoC per the boot<br>   * protocol.<br>   */<br>  adrp	x0, init_pg_dir<br>  adrp	x1, init_pg_end<br>  bl	dcache_inval_poc<br><br>  /*<br>   * Clear the init page tables.<br>   */<br>  adrp	x0, init_pg_dir<br>  adrp	x1, init_pg_end<br>  sub	x1, x1, x0<br>1:  stp	xzr, xzr, [x0], #16<br>  stp	xzr, xzr, [x0], #16<br>  stp	xzr, xzr, [x0], #16<br>  stp	xzr, xzr, [x0], #16<br>  subs	x1, x1, #64<br>  b.ne	1b<br><br>  mov_q	x7, SWAPPER_MM_MMUFLAGS<br><br>  /*<br>   * Create the identity mapping.<br>   */<br>  adrp	x0, idmap_pg_dir<br>  adrp	x3, __idmap_text_start		// __pa(__idmap_text_start)<br><br>#ifdef CONFIG_ARM64_VA_BITS_52<br>  mrs_s	x6, SYS_ID_AA64MMFR2_EL1<br>  and	x6, x6, #(0xf &lt;&lt; ID_AA64MMFR2_LVA_SHIFT)<br>  mov	x5, #52<br>  cbnz	x6, 1f<br>#endif<br>  mov	x5, #VA_BITS_MIN<br>1:<br>  adr_l	x6, vabits_actual<br>  str	x5, [x6]<br>  dmb	sy<br>  dc	ivac, x6		// Invalidate potentially stale cache line<br><br>  /*<br>   * VA_BITS may be too small to allow for an ID mapping to be created<br>   * that covers system RAM if that is located sufficiently high in the<br>   * physical address space. So for the ID map, use an extended virtual<br>   * range in that case, and configure an additional translation level<br>   * if needed.<br>   *<br>   * Calculate the maximum allowed value for TCR_EL1.T0SZ so that the<br>   * entire ID map region can be mapped. As T0SZ == (64 - #bits used),<br>   * this number conveniently equals the number of leading zeroes in<br>   * the physical address of __idmap_text_end.<br>   */<br>  adrp	x5, __idmap_text_end<br>  clz	x5, x5<br>  cmp	x5, TCR_T0SZ(VA_BITS_MIN) // default T0SZ small enough?<br>  b.ge	1f			// .. then skip VA range extension<br><br>  adr_l	x6, idmap_t0sz<br>  str	x5, [x6]<br>  dmb	sy<br>  dc	ivac, x6		// Invalidate potentially stale cache line<br><br>#if (VA_BITS &lt; 48)<br>#define EXTRA_SHIFT  (PGDIR_SHIFT + PAGE_SHIFT - 3)<br>#define EXTRA_PTRS  (1 &lt;&lt; (PHYS_MASK_SHIFT - EXTRA_SHIFT))<br><br>  /*<br>   * If VA_BITS &lt; 48, we have to configure an additional table level.<br>   * First, we have to verify our assumption that the current value of<br>   * VA_BITS was chosen such that all translation levels are fully<br>   * utilised, and that lowering T0SZ will always result in an additional<br>   * translation level to be configured.<br>   */<br>#if VA_BITS != EXTRA_SHIFT<br>#error &quot;Mismatch between VA_BITS and page size/number of translation levels&quot;<br>#endif<br><br>  mov	x4, EXTRA_PTRS<br>  create_table_entry x0, x3, EXTRA_SHIFT, x4, x5, x6<br>#else<br>  /*<br>   * If VA_BITS == 48, we don&#x27;t have to configure an additional<br>   * translation level, but the top-level table has more entries.<br>   */<br>  mov	x4, #1 &lt;&lt; (PHYS_MASK_SHIFT - PGDIR_SHIFT)<br>  str_l	x4, idmap_ptrs_per_pgd, x5<br>#endif<br>1:<br>  ldr_l	x4, idmap_ptrs_per_pgd<br>  adr_l	x6, __idmap_text_end		// __pa(__idmap_text_end)<br><br>  map_memory x0, x1, x3, x6, x7, x3, x4, x10, x11, x12, x13, x14<br><br>  /*<br>   * Map the kernel image (starting with PHYS_OFFSET).<br>   */<br>  adrp	x0, init_pg_dir<br>  mov_q	x5, KIMAGE_VADDR		// compile time __va(_text)<br>  add	x5, x5, x23			// add KASLR displacement<br>  mov	x4, PTRS_PER_PGD<br>  adrp	x6, _end			// runtime __pa(_end)<br>  adrp	x3, _text			// runtime __pa(_text)<br>  sub	x6, x6, x3			// _end - _text<br>  add	x6, x6, x5			// runtime __va(_end)<br><br>  map_memory x0, x1, x5, x6, x7, x3, x4, x10, x11, x12, x13, x14<br><br>  /*<br>   * Since the page tables have been populated with non-cacheable<br>   * accesses (MMU disabled), invalidate those tables again to<br>   * remove any speculatively loaded cache lines.<br>   */<br>  dmb	sy<br><br>  adrp	x0, idmap_pg_dir<br>  adrp	x1, idmap_pg_end<br>  bl	dcache_inval_poc<br><br>  adrp	x0, init_pg_dir<br>  adrp	x1, init_pg_end<br>  bl	dcache_inval_poc<br><br>  ret	x28<br>SYM_FUNC_END(__create_page_tables)<br><br>  /*<br>   * Initialize CPU registers with task-specific and cpu-specific context.<br>   *<br>   * Create a final frame record at task_pt_regs(current)-&gt;stackframe, so<br>   * that the unwinder can identify the final frame record of any task by<br>   * its location in the task stack. We reserve the entire pt_regs space<br>   * for consistency with user tasks and kthreads.<br>   */<br>  .macro	init_cpu_task tsk, tmp1, tmp2<br>  msr	sp_el0, \tsk<br><br>  ldr	\tmp1, [\tsk, #TSK_STACK]<br>  add	sp, \tmp1, #THREAD_SIZE<br>  sub	sp, sp, #PT_REGS_SIZE<br><br>  stp	xzr, xzr, [sp, #S_STACKFRAME]<br>  add	x29, sp, #S_STACKFRAME<br><br>  scs_load_current<br><br>  adr_l	\tmp1, __per_cpu_offset<br>  ldr	w\tmp2, [\tsk, #TSK_CPU]<br>  ldr	\tmp1, [\tmp1, \tmp2, lsl #3]<br>  set_this_cpu_offset \tmp1<br>  .endm<br><br>/*<br> * The following fragment of code is executed with the MMU enabled.<br> *<br> *   x0 = __PHYS_OFFSET<br> */<br>SYM_FUNC_START_LOCAL(__primary_switched)<br>  adr_l	x4, init_task<br>  init_cpu_task x4, x5, x6<br><br>  adr_l	x8, vectors			// load VBAR_EL1 with virtual<br>  msr	vbar_el1, x8			// vector table address<br>  isb<br><br>  stp	x29, x30, [sp, #-16]!<br>  mov	x29, sp<br><br>  str_l	x21, __fdt_pointer, x5		// Save FDT pointer<br><br>  ldr_l	x4, kimage_vaddr		// Save the offset between<br>  sub	x4, x4, x0			// the kernel virtual and<br>  str_l	x4, kimage_voffset, x5		// physical mappings<br><br>  // Clear BSS<br>  adr_l	x0, __bss_start<br>  mov	x1, xzr<br>  adr_l	x2, __bss_stop<br>  sub	x2, x2, x0<br>  bl	__pi_memset<br>  dsb	ishst				// Make zero page visible to PTW<br><br>#if defined(CONFIG_KASAN_GENERIC) || defined(CONFIG_KASAN_SW_TAGS)<br>  bl	kasan_early_init<br>#endif<br>  mov	x0, x21				// pass FDT address in x0<br>  bl	early_fdt_map			// Try mapping the FDT early<br>  bl	init_feature_override		// Parse cpu feature overrides<br>#ifdef CONFIG_RANDOMIZE_BASE<br>  tst	x23, ~(MIN_KIMG_ALIGN - 1)	// already running randomized?<br>  b.ne	0f<br>  bl	kaslr_early_init		// parse FDT for KASLR options<br>  cbz	x0, 0f				// KASLR disabled? just proceed<br>  orr	x23, x23, x0			// record KASLR offset<br>  ldp	x29, x30, [sp], #16		// we must enable KASLR, return<br>  ret					// to __primary_switch()<br>0:<br>#endif<br>  bl	switch_to_vhe			// Prefer VHE if possible<br>  ldp	x29, x30, [sp], #16<br>  bl	start_kernel<br>  ASM_BUG()<br>SYM_FUNC_END(__primary_switched)<br><br>  .pushsection &quot;.rodata&quot;, &quot;a&quot;<br>SYM_DATA_START(kimage_vaddr)<br>  .quad		_text<br>SYM_DATA_END(kimage_vaddr)<br>EXPORT_SYMBOL(kimage_vaddr)<br>  .popsection<br><br>/*<br> * end early head section, begin head code that is also used for<br> * hotplug and needs to have the same protections as the text region<br> */<br>  .section &quot;.idmap.text&quot;,&quot;awx&quot;<br><br>/*<br> * Starting from EL2 or EL1, configure the CPU to execute at the highest<br> * reachable EL supported by the kernel in a chosen default state. If dropping<br> * from EL2 to EL1, configure EL2 before configuring EL1.<br> *<br> * Since we cannot always rely on ERET synchronizing writes to sysregs (e.g. if<br> * SCTLR_ELx.EOS is clear), we place an ISB prior to ERET.<br> *<br> * Returns either BOOT_CPU_MODE_EL1 or BOOT_CPU_MODE_EL2 in w0 if<br> * booted in EL1 or EL2 respectively.<br> */<br>SYM_FUNC_START(init_kernel_el)<br>  mrs	x0, CurrentEL<br>  cmp	x0, #CurrentEL_EL2<br>  b.eq	init_el2<br><br>SYM_INNER_LABEL(init_el1, SYM_L_LOCAL)<br>  mov_q	x0, INIT_SCTLR_EL1_MMU_OFF<br>  msr	sctlr_el1, x0<br>  isb<br>  mov_q	x0, INIT_PSTATE_EL1<br>  msr	spsr_el1, x0<br>  msr	elr_el1, lr<br>  mov	w0, #BOOT_CPU_MODE_EL1<br>  eret<br><br>SYM_INNER_LABEL(init_el2, SYM_L_LOCAL)<br>  mov_q	x0, HCR_HOST_NVHE_FLAGS<br>  msr	hcr_el2, x0<br>  isb<br><br>  init_el2_state<br><br>  /* Hypervisor stub */<br>  adr_l	x0, __hyp_stub_vectors<br>  msr	vbar_el2, x0<br>  isb<br><br>  /*<br>   * Fruity CPUs seem to have HCR_EL2.E2H set to RES1,<br>   * making it impossible to start in nVHE mode. Is that<br>   * compliant with the architecture? Absolutely not!<br>   */<br>  mrs	x0, hcr_el2<br>  and	x0, x0, #HCR_E2H<br>  cbz	x0, 1f<br><br>  /* Switching to VHE requires a sane SCTLR_EL1 as a start */<br>  mov_q	x0, INIT_SCTLR_EL1_MMU_OFF<br>  msr_s	SYS_SCTLR_EL12, x0<br><br>  /*<br>   * Force an eret into a helper &quot;function&quot;, and let it return<br>   * to our original caller... This makes sure that we have<br>   * initialised the basic PSTATE state.<br>   */<br>  mov	x0, #INIT_PSTATE_EL2<br>  msr	spsr_el1, x0<br>  adr	x0, __cpu_stick_to_vhe<br>  msr	elr_el1, x0<br>  eret<br><br>1:<br>  mov_q	x0, INIT_SCTLR_EL1_MMU_OFF<br>  msr	sctlr_el1, x0<br><br>  msr	elr_el2, lr<br>  mov	w0, #BOOT_CPU_MODE_EL2<br>  eret<br><br>__cpu_stick_to_vhe:<br>  mov	x0, #HVC_VHE_RESTART<br>  hvc	#0<br>  mov	x0, #BOOT_CPU_MODE_EL2<br>  ret<br>SYM_FUNC_END(init_kernel_el)<br><br>/*<br> * Sets the __boot_cpu_mode flag depending on the CPU boot mode passed<br> * in w0. See arch/arm64/include/asm/virt.h for more info.<br> */<br>SYM_FUNC_START_LOCAL(set_cpu_boot_mode_flag)<br>  adr_l	x1, __boot_cpu_mode<br>  cmp	w0, #BOOT_CPU_MODE_EL2<br>  b.ne	1f<br>  add	x1, x1, #4<br>1:  str	w0, [x1]			// Save CPU boot mode<br>  dmb	sy<br>  dc	ivac, x1			// Invalidate potentially stale cache line<br>  ret<br>SYM_FUNC_END(set_cpu_boot_mode_flag)<br><br>/*<br> * These values are written with the MMU off, but read with the MMU on.<br> * Writers will invalidate the corresponding address, discarding up to a<br> * &#x27;Cache Writeback Granule&#x27; (CWG) worth of data. The linker script ensures<br> * sufficient alignment that the CWG doesn&#x27;t overlap another section.<br> */<br>  .pushsection &quot;.mmuoff.data.write&quot;, &quot;aw&quot;<br>/*<br> * We need to find out the CPU boot mode long after boot, so we need to<br> * store it in a writable variable.<br> *<br> * This is not in .bss, because we set it sufficiently early that the boot-time<br> * zeroing of .bss would clobber it.<br> */<br>SYM_DATA_START(__boot_cpu_mode)<br>  .long	BOOT_CPU_MODE_EL2<br>  .long	BOOT_CPU_MODE_EL1<br>SYM_DATA_END(__boot_cpu_mode)<br>/*<br> * The booting CPU updates the failed status @__early_cpu_boot_status,<br> * with MMU turned off.<br> */<br>SYM_DATA_START(__early_cpu_boot_status)<br>  .quad 	0<br>SYM_DATA_END(__early_cpu_boot_status)<br><br>  .popsection<br><br>  /*<br>   * This provides a &quot;holding pen&quot; for platforms to hold all secondary<br>   * cores are held until we&#x27;re ready for them to initialise.<br>   */<br>SYM_FUNC_START(secondary_holding_pen)<br>  bl	init_kernel_el			// w0=cpu_boot_mode<br>  bl	set_cpu_boot_mode_flag<br>  mrs	x0, mpidr_el1<br>  mov_q	x1, MPIDR_HWID_BITMASK<br>  and	x0, x0, x1<br>  adr_l	x3, secondary_holding_pen_release<br>pen:  ldr	x4, [x3]<br>  cmp	x4, x0<br>  b.eq	secondary_startup<br>  wfe<br>  b	pen<br>SYM_FUNC_END(secondary_holding_pen)<br><br>  /*<br>   * Secondary entry point that jumps straight into the kernel. Only to<br>   * be used where CPUs are brought online dynamically by the kernel.<br>   */<br>SYM_FUNC_START(secondary_entry)<br>  bl	init_kernel_el			// w0=cpu_boot_mode<br>  bl	set_cpu_boot_mode_flag<br>  b	secondary_startup<br>SYM_FUNC_END(secondary_entry)<br><br>SYM_FUNC_START_LOCAL(secondary_startup)<br>  /*<br>   * Common entry point for secondary CPUs.<br>   */<br>  bl	switch_to_vhe<br>  bl	__cpu_secondary_check52bitva<br>  bl	__cpu_setup			// initialise processor<br>  adrp	x1, swapper_pg_dir<br>  bl	__enable_mmu<br>  ldr	x8, =__secondary_switched<br>  br	x8<br>SYM_FUNC_END(secondary_startup)<br><br>SYM_FUNC_START_LOCAL(__secondary_switched)<br>  adr_l	x5, vectors<br>  msr	vbar_el1, x5<br>  isb<br><br>  adr_l	x0, secondary_data<br>  ldr	x2, [x0, #CPU_BOOT_TASK]<br>  cbz	x2, __secondary_too_slow<br><br>  init_cpu_task x2, x1, x3<br><br>#ifdef CONFIG_ARM64_PTR_AUTH<br>  ptrauth_keys_init_cpu x2, x3, x4, x5<br>#endif<br><br>  bl	secondary_start_kernel<br>  ASM_BUG()<br>SYM_FUNC_END(__secondary_switched)<br><br>SYM_FUNC_START_LOCAL(__secondary_too_slow)<br>  wfe<br>  wfi<br>  b	__secondary_too_slow<br>SYM_FUNC_END(__secondary_too_slow)<br><br>/*<br> * The booting CPU updates the failed status @__early_cpu_boot_status,<br> * with MMU turned off.<br> *<br> * update_early_cpu_boot_status tmp, status<br> *  - Corrupts tmp1, tmp2<br> *  - Writes &#x27;status&#x27; to __early_cpu_boot_status and makes sure<br> *    it is committed to memory.<br> */<br><br>  .macro	update_early_cpu_boot_status status, tmp1, tmp2<br>  mov	\tmp2, #\status<br>  adr_l	\tmp1, __early_cpu_boot_status<br>  str	\tmp2, [\tmp1]<br>  dmb	sy<br>  dc	ivac, \tmp1			// Invalidate potentially stale cache line<br>  .endm<br><br>/*<br> * Enable the MMU.<br> *<br> *  x0  = SCTLR_EL1 value for turning on the MMU.<br> *  x1  = TTBR1_EL1 value<br> *<br> * Returns to the caller via x30/lr. This requires the caller to be covered<br> * by the .idmap.text section.<br> *<br> * Checks if the selected granule size is supported by the CPU.<br> * If it isn&#x27;t, park the CPU<br> */<br>SYM_FUNC_START(__enable_mmu)<br>  mrs	x2, ID_AA64MMFR0_EL1<br>  ubfx	x2, x2, #ID_AA64MMFR0_TGRAN_SHIFT, 4<br>  cmp     x2, #ID_AA64MMFR0_TGRAN_SUPPORTED_MIN<br>  b.lt    __no_granule_support<br>  cmp     x2, #ID_AA64MMFR0_TGRAN_SUPPORTED_MAX<br>  b.gt    __no_granule_support<br>  update_early_cpu_boot_status 0, x2, x3<br>  adrp	x2, idmap_pg_dir<br>  phys_to_ttbr x1, x1<br>  phys_to_ttbr x2, x2<br>  msr	ttbr0_el1, x2			// load TTBR0<br>  offset_ttbr1 x1, x3<br>  msr	ttbr1_el1, x1			// load TTBR1<br>  isb<br><br>  set_sctlr_el1	x0<br><br>  ret<br>SYM_FUNC_END(__enable_mmu)<br><br>SYM_FUNC_START(__cpu_secondary_check52bitva)<br>#ifdef CONFIG_ARM64_VA_BITS_52<br>  ldr_l	x0, vabits_actual<br>  cmp	x0, #52<br>  b.ne	2f<br><br>  mrs_s	x0, SYS_ID_AA64MMFR2_EL1<br>  and	x0, x0, #(0xf &lt;&lt; ID_AA64MMFR2_LVA_SHIFT)<br>  cbnz	x0, 2f<br><br>  update_early_cpu_boot_status \<br>    CPU_STUCK_IN_KERNEL | CPU_STUCK_REASON_52_BIT_VA, x0, x1<br>1:  wfe<br>  wfi<br>  b	1b<br><br>#endif<br>2:  ret<br>SYM_FUNC_END(__cpu_secondary_check52bitva)<br><br>SYM_FUNC_START_LOCAL(__no_granule_support)<br>  /* Indicate that this CPU can&#x27;t boot and is stuck in the kernel */<br>  update_early_cpu_boot_status \<br>    CPU_STUCK_IN_KERNEL | CPU_STUCK_REASON_NO_GRAN, x1, x2<br>1:<br>  wfe<br>  wfi<br>  b	1b<br>SYM_FUNC_END(__no_granule_support)<br><br>#ifdef CONFIG_RELOCATABLE<br>SYM_FUNC_START_LOCAL(__relocate_kernel)<br>  /*<br>   * Iterate over each entry in the relocation table, and apply the<br>   * relocations in place.<br>   */<br>  ldr	w9, =__rela_offset		// offset to reloc table<br>  ldr	w10, =__rela_size		// size of reloc table<br><br>  mov_q	x11, KIMAGE_VADDR		// default virtual offset<br>  add	x11, x11, x23			// actual virtual offset<br>  add	x9, x9, x11			// __va(.rela)<br>  add	x10, x9, x10			// __va(.rela) + sizeof(.rela)<br><br>0:  cmp	x9, x10<br>  b.hs	1f<br>  ldp	x12, x13, [x9], #24<br>  ldr	x14, [x9, #-8]<br>  cmp	w13, #R_AARCH64_RELATIVE<br>  b.ne	0b<br>  add	x14, x14, x23			// relocate<br>  str	x14, [x12, x23]<br>  b	0b<br><br>1:<br>#ifdef CONFIG_RELR<br>  /*<br>   * Apply RELR relocations.<br>   *<br>   * RELR is a compressed format for storing relative relocations. The<br>   * encoded sequence of entries looks like:<br>   * [ AAAAAAAA BBBBBBB1 BBBBBBB1 ... AAAAAAAA BBBBBB1 ... ]<br>   *<br>   * i.e. start with an address, followed by any number of bitmaps. The<br>   * address entry encodes 1 relocation. The subsequent bitmap entries<br>   * encode up to 63 relocations each, at subsequent offsets following<br>   * the last address entry.<br>   *<br>   * The bitmap entries must have 1 in the least significant bit. The<br>   * assumption here is that an address cannot have 1 in lsb. Odd<br>   * addresses are not supported. Any odd addresses are stored in the RELA<br>   * section, which is handled above.<br>   *<br>   * Excluding the least significant bit in the bitmap, each non-zero<br>   * bit in the bitmap represents a relocation to be applied to<br>   * a corresponding machine word that follows the base address<br>   * word. The second least significant bit represents the machine<br>   * word immediately following the initial address, and each bit<br>   * that follows represents the next word, in linear order. As such,<br>   * a single bitmap can encode up to 63 relocations in a 64-bit object.<br>   *<br>   * In this implementation we store the address of the next RELR table<br>   * entry in x9, the address being relocated by the current address or<br>   * bitmap entry in x13 and the address being relocated by the current<br>   * bit in x14.<br>   *<br>   * Because addends are stored in place in the binary, RELR relocations<br>   * cannot be applied idempotently. We use x24 to keep track of the<br>   * currently applied displacement so that we can correctly relocate if<br>   * __relocate_kernel is called twice with non-zero displacements (i.e.<br>   * if there is both a physical misalignment and a KASLR displacement).<br>   */<br>  ldr	w9, =__relr_offset		// offset to reloc table<br>  ldr	w10, =__relr_size		// size of reloc table<br>  add	x9, x9, x11			// __va(.relr)<br>  add	x10, x9, x10			// __va(.relr) + sizeof(.relr)<br><br>  sub	x15, x23, x24			// delta from previous offset<br>  cbz	x15, 7f				// nothing to do if unchanged<br>  mov	x24, x23			// save new offset<br><br>2:  cmp	x9, x10<br>  b.hs	7f<br>  ldr	x11, [x9], #8<br>  tbnz	x11, #0, 3f			// branch to handle bitmaps<br>  add	x13, x11, x23<br>  ldr	x12, [x13]			// relocate address entry<br>  add	x12, x12, x15<br>  str	x12, [x13], #8			// adjust to start of bitmap<br>  b	2b<br><br>3:  mov	x14, x13<br>4:  lsr	x11, x11, #1<br>  cbz	x11, 6f<br>  tbz	x11, #0, 5f			// skip bit if not set<br>  ldr	x12, [x14]			// relocate bit<br>  add	x12, x12, x15<br>  str	x12, [x14]<br><br>5:  add	x14, x14, #8			// move to next bit&#x27;s address<br>  b	4b<br><br>6:  /*<br>   * Move to the next bitmap&#x27;s address. 8 is the word size, and 63 is the<br>   * number of significant bits in a bitmap entry.<br>   */<br>  add	x13, x13, #(8 * 63)<br>  b	2b<br><br>7:<br>#endif<br>  ret<br><br>SYM_FUNC_END(__relocate_kernel)<br>#endif<br><br>SYM_FUNC_START_LOCAL(__primary_switch)<br>#ifdef CONFIG_RANDOMIZE_BASE<br>  mov	x19, x0				// preserve new SCTLR_EL1 value<br>  mrs	x20, sctlr_el1			// preserve old SCTLR_EL1 value<br>#endif<br><br>  adrp	x1, init_pg_dir<br>  bl	__enable_mmu<br>#ifdef CONFIG_RELOCATABLE<br>#ifdef CONFIG_RELR<br>  mov	x24, #0				// no RELR displacement yet<br>#endif<br>  bl	__relocate_kernel<br>#ifdef CONFIG_RANDOMIZE_BASE<br>  ldr	x8, =__primary_switched<br>  adrp	x0, __PHYS_OFFSET<br>  blr	x8<br><br>  /*<br>   * If we return here, we have a KASLR displacement in x23 which we need<br>   * to take into account by discarding the current kernel mapping and<br>   * creating a new one.<br>   */<br>  pre_disable_mmu_workaround<br>  msr	sctlr_el1, x20			// disable the MMU<br>  isb<br>  bl	__create_page_tables		// recreate kernel mapping<br><br>  tlbi	vmalle1				// Remove any stale TLB entries<br>  dsb	nsh<br>  isb<br><br>  set_sctlr_el1	x19			// re-enable the MMU<br><br>  bl	__relocate_kernel<br>#endif<br>#endif<br>  ldr	x8, =__primary_switched<br>  adrp	x0, __PHYS_OFFSET<br>  br	x8<br>SYM_FUNC_END(__primary_switch)<br><br></code></pre></td></tr></table></figure>
+
+<p>在阅读该汇编语言前，先认识结构汇编符号：</p>
+<table>
+<thead>
+<tr>
+<th>写法</th>
+<th>大致含义</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>x0</code> ~ <code>x30</code> &#x2F; <code>w0</code> ~ <code>w30</code></td>
+<td>AArch64 的 64 位&#x2F;32位通用寄存器；<code>w0</code> 是 <code>x0</code> 的低 32 位。<br /><code>x0~x7</code> 传参&#x2F;返回值；<code>x29</code> 是帧指针（FP）；<code>x30</code>&#x2F;<code>lr</code> 存函数返回地址；<code>xzr</code> 恒等于 <code>0</code></td>
+</tr>
+<tr>
+<td><code>sp</code></td>
+<td>栈指针，刚进入内核时<strong>尚未初始化</strong>，所以早期不能用栈</td>
+</tr>
+<tr>
+<td>mov a, b</td>
+<td><code>a = b;</code>寄存器赋值</td>
+</tr>
+<tr>
+<td><code>ldr a, [b]</code> &#x2F; <code>str a, [b]</code></td>
+<td><code>a = *b;</code> &#x2F; <code>*b = a;</code></td>
+</tr>
+<tr>
+<td><code>bl 函数</code></td>
+<td>调用函数，并把返回地址保存在 <code>x30</code></td>
+</tr>
+<tr>
+<td><code>b 标签</code></td>
+<td>直接跳转，不保存新的返回地址</td>
+</tr>
+<tr>
+<td><code>ret</code></td>
+<td>返回到 <code>x30</code> 指向的位置</td>
+</tr>
+<tr>
+<td><code>cmp</code> + <code>b.eq</code>&#x2F;<code>b.ne</code>&#x2F;<code>b.ls</code></td>
+<td>if (a &#x3D;&#x3D; b) goto …;比较并条件跳转；<code>cbz</code>&#x2F;<code>cbnz</code> 是“等于0 &#x2F; 不等于0则跳转”</td>
+</tr>
+<tr>
+<td><code>mrs</code> &#x2F; <code>msr</code></td>
+<td>从 CPU 系统寄存器读取 &#x2F; 写入</td>
+</tr>
+<tr>
+<td>eret</td>
+<td>异常返回。不仅跳转地址，还顺带原子切换 CPU 特权级（如 EL2 降级到 EL1）</td>
+</tr>
+<tr>
+<td><code>#if</code>、<code>.macro</code></td>
+<td>编译期条件和汇编宏，不是运行时指令</td>
+</tr>
+<tr>
+<td><code>SYM_FUNC_START(...)</code></td>
+<td>标记函数入口的宏，本身不是一条 CPU 指令</td>
+</tr>
+</tbody></table>
+<p>尤其要记住：<strong>源文件的排列顺序不等于 CPU 执行顺序</strong>。实际执行从内核映像入口跳到 <code>primary_entry</code> 开始，之后由分支和函数调用决定路径。</p>
+<h3 id="阶段0-镜像头"><a href="#阶段0-镜像头" class="headerlink" title="阶段0 镜像头"></a>阶段0 镜像头</h3><figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><code class="hljs plaintext">#define __PHYS_OFFSET  KERNEL_START<br><br>#if (PAGE_OFFSET &amp; 0x1fffff) != 0<br>#error PAGE_OFFSET must be at least 2MB aligned<br>#endif<br></code></pre></td></tr></table></figure>
+
+<p>定义内核物理起始符号 <code>__PHYS_OFFSET</code>，并在编译期强制检查内核虚拟起始地址 <code>PAGE_OFFSET</code> 至少 <strong>2MB 对齐</strong>（因为早期页表用 2MB 大页&#x2F;块映射，不对齐会算错页表项）。</p>
+<p>紧接着是内核镜像最开头的 64 字节头部（位于 <code>__HEAD</code> 段）：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><code class="hljs plaintext">__HEAD<br>efi_signature_nop      // 机器码恰好是 &quot;MZ&quot;，伪装成 UEFI 的 PE/COFF 文件头<br>b  primary_entry			// 【CPU执行的第一条有效指令】直接跳去主入口<br>.quad  0				    // 内核相对 RAM 起始地址的加载偏移（小端）<br>le64sym  _kernel_size_le		// 内核镜像有效大小<br>le64sym  _kernel_flags_le	// 内核标志位（大小端、页大小、物理放置要求等）<br>.quad  0 / 0 / 0			// 3个保留字段<br>.ascii  ARM64_IMAGE_MAGIC	// 魔数 &quot;ARM\x64&quot;，供 Bootloader 验明正身<br>.long  .Lpe_header_offset	// UEFI PE 头的偏移量<br>__EFI_PE_HEADER             // 展开完整的 UEFI PE 文件头<br>__INIT                      // 切换代码段为 .init.text（开机完成后会被内核释放回收）<br></code></pre></td></tr></table></figure>
+
+<p>Bootloader 加载镜像前读取这里的元数据，然后直接把 PC 指针指到开头第 1 字节；<code>b primary_entry</code> 就正式拉开了 Linux 启动序幕.</p>
+<p>primary_entry作为主函数入口：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><code class="hljs plaintext">SYM_CODE_START(primary_entry)<br>  bl	preserve_boot_args              // 1. 保存 Bootloader 传来的 x0~x3 参数<br>  bl	init_kernel_el                  // 2. 初始化特权级(EL2-&gt;EL1或EL1)，返回值存入 w0<br>  adrp	x23, __PHYS_OFFSET          // 3. 获取内核当前实际的物理加载地址<br>  and	x23, x23, MIN_KIMG_ALIGN - 1    //    计算物理地址相对最小对齐边界的偏差（KASLR前默认为0）<br>  bl	set_cpu_boot_mode_flag          // 4. 把 w0 里的启动特权级记入内存变量 __boot_cpu_mode<br>  bl	__create_page_tables            // 5. 创建早期页表（恒等映射表 + 内核高地址映射表）<br>  bl	__cpu_setup                     // 6. 处理器底层初始化（见 proc.S），配置TCR/MAIR并算出开MMU的x0值<br>  b	__primary_switch                // 7. 跳转到“虚实切换”阶段：打开 MMU，奔向 C 语言！<br>SYM_CODE_END(primary_entry)<br></code></pre></td></tr></table></figure>
+
+<p>此时 MMU 和 D-Cache 都是关闭的</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br></pre></td><td class="code"><pre><code class="hljs plaintext">SYM_CODE_START_LOCAL(preserve_boot_args)<br>  mov	x21, x0				// x21 = FDT 设备树物理地址（长期寄存，留给后面用）<br><br>  adr_l	x0, boot_args	// x0 = &amp;boot_args[0]（计算全局数组 boot_args 的物理地址）<br>  stp	x21, x1, [x0]		// boot_args[0] = x21(原x0); boot_args[1] = x1;<br>  stp	x2, x3, [x0, #16]	// boot_args[2] = x2;       boot_args[3] = x3;<br><br>  dmb	sy				    // 全系统数据内存屏障：确保上面的写内存操作彻底完成，不可乱序<br><br>  add	x1, x0, #0x20		// x1 = x0 + 32字节（4个64位寄存器共32字节，作为结束地址）<br>  b	dcache_inval_poc	// 尾调用：作废 [x0, x1) 对应的 D-Cache 缓存行，然后直接返回 primary_entry<br>SYM_CODE_END(preserve_boot_args)<br></code></pre></td></tr></table></figure>
+
+<p><code>stp</code> 写入 <code>boot_args</code> 是<strong>直接写进主存 DRAM</strong> 的。但此前 Bootloader 运行时可能开过 Cache，导致 CPU 的 D-Cache 里残留着同一物理地址的“陈旧脏行”。如果不先用 <code>dcache_inval_poc</code> 把它作废，等几毫秒后内核开启 MMU 和 Cache 时，CPU 就会命中旧缓存，读到错误的数据。</p>
+<h3 id="阶段1-特权级初始化与降级"><a href="#阶段1-特权级初始化与降级" class="headerlink" title="阶段1 特权级初始化与降级"></a>阶段1 特权级初始化与降级</h3><p>ARM64 有 4 个异常级别（Exception Level，对应 OS 原理中的保护环 Ring）：<strong>EL0</strong>（用户态）、<strong>EL1</strong>（内核态）、<strong>EL2</strong>（Hypervisor 虚拟化层）、<strong>EL3</strong>（安全监控层）。Linux 内核通常运行在 EL1，但 Bootloader 可能会在 EL2 或 EL1 把控制权交给内核。</p>
+<p>init_kernel_el拆解</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br><span class="line">55</span><br></pre></td><td class="code"><pre><code class="hljs plaintext">SYM_FUNC_START(init_kernel_el)<br>  mrs	x0, CurrentEL                   // 读取当前 CPU 处于哪个特权级<br>  cmp	x0, #CurrentEL_EL2              // 是 EL2 吗？<br>  b.eq	init_el2                    // 如果是 EL2，跳去 init_el2<br><br>/* 分支 A：直接在 EL1 启动 */<br>SYM_INNER_LABEL(init_el1, SYM_L_LOCAL)<br>  mov_q	x0, INIT_SCTLR_EL1_MMU_OFF  // 准备初始系统控制寄存器值（确保MMU关、小端序等）<br>  msr	sctlr_el1, x0                   // 写入 SCTLR_EL1<br>  isb                                 // 刷新流水线，确保配置立即生效<br>  mov_q	x0, INIT_PSTATE_EL1         // 准备干净的处理器状态（屏蔽所有中断，EL1h模式）<br>  msr	spsr_el1, x0                    // 写入“保存的程序状态寄存器”<br>  msr	elr_el1, lr                     // 把函数返回地址 lr 伪装成“异常返回地址”<br>  mov	w0, #BOOT_CPU_MODE_EL1          // 返回值 w0 = 从 EL1 启动<br>  eret                                // 执行异常返回：原子加载 SPSR 到 PSTATE 并跳回 lr！<br>  <br>/* 分支 B：在 EL2（Hypervisor 层）启动 */<br>SYM_INNER_LABEL(init_el2, SYM_L_LOCAL)<br>  mov_q	x0, HCR_HOST_NVHE_FLAGS     // 配置虚拟化控制寄存器（例如指定 EL1 运行在 64 位模式）<br>  msr	hcr_el2, x0<br>  isb<br><br>  init_el2_state                      // 宏：初始化 EL2 下的时钟、协处理器、防止 EL1 访问硬件被拦截<br><br>  adr_l	x0, __hyp_stub_vectors      // 在 EL2 安装一个临时“桩”异常向量表（供未来 KVM 接管 EL2 用）<br>  msr	vbar_el2, x0<br>  isb<br><br>  /* 特殊硬件兼容：某些芯片(如苹果芯片，注释调侃为 Fruity CPUs)强制将 E2H 置 1，无法跑非 VHE 模式 */<br>  mrs	x0, hcr_el2<br>  and	x0, x0, #HCR_E2H                // 检查 E2H 位是否被硬件强制锁死为 1<br>  cbz	x0, 1f                          // 如果为 0（常规 ARM64 芯片），跳到下方标签 1:<br><br>  /* 强制 VHE 芯片的特殊路径：留在 EL2，但也要先给 EL12 设好安全初值并通过 eret 刷新状态 */<br>  mov_q	x0, INIT_SCTLR_EL1_MMU_OFF<br>  msr_s	SYS_SCTLR_EL12, x0<br>  mov	x0, #INIT_PSTATE_EL2<br>  msr	spsr_el1, x0<br>  adr	x0, __cpu_stick_to_vhe<br>  msr	elr_el1, x0<br>  eret                                // 跳到 __cpu_stick_to_vhe，用 hvc #0 重启 VHE 后返回 EL2 模式<br><br>1:  /* 常规路径：从 EL2 优雅降级到 EL1 */<br>  mov_q	x0, INIT_SCTLR_EL1_MMU_OFF<br>  msr	sctlr_el1, x0                   // 给即将进入的 EL1 设好初始控制寄存器<br>  msr	elr_el2, lr                     // 返回地址设为调用者 primary_entry<br>  mov	w0, #BOOT_CPU_MODE_EL2          // 返回值 w0 = 原始是从 EL2 启动的<br>  eret                                // 从 EL2 降级到 EL1 并返回 primary_entry！<br><br>__cpu_stick_to_vhe:<br>  mov	x0, #HVC_VHE_RESTART<br>  hvc	#0                              // 发起 Hypervisor Call，走 VHE 重启逻辑<br>  mov	x0, #BOOT_CPU_MODE_EL2<br>  ret<br>SYM_FUNC_END(init_kernel_el)<br></code></pre></td></tr></table></figure>
+
+<p>记录启动模式：<code>set_cpu_boot_mode_flag</code></p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><code class="hljs plaintext">SYM_FUNC_START_LOCAL(set_cpu_boot_mode_flag)<br>  adr_l	x1, __boot_cpu_mode         // 获取全局数组 __boot_cpu_mode[2] 的地址<br>  cmp	w0, #BOOT_CPU_MODE_EL2          // 检查是不是 EL2 启动<br>  b.ne	1f                          // 不是 EL2（即 EL1）就直接写第 0 个元素<br>  add	x1, x1, #4                      // 是 EL2 则偏移 4 字节，写第 1 个元素<br>1:  str	w0, [x1]                        // 保存启动模式<br>  dmb	sy<br>  dc	ivac, x1                        // 老规矩：屏障 + 作废该地址对应的 D-Cache 行<br>  ret<br>SYM_FUNC_END(set_cpu_boot_mode_flag)<br></code></pre></td></tr></table></figure>
+
+<p>文件下面专门把 <code>__boot_cpu_mode</code> 和 <code>__early_cpu_boot_status</code> 放进了 <code>.mmuoff.data.write</code> 段，<strong>而不是 <code>.bss</code> 段</strong>。原因注释写得很清楚：因为后面刚进入虚拟地址世界时会把 <code>.bss</code> 全部清零，如果放进 <code>.bss</code>，这里辛辛苦苦存好的启动模式就会被擦掉！</p>
+<h3 id="建立早期页表"><a href="#建立早期页表" class="headerlink" title="建立早期页表"></a>建立早期页表</h3><p>ARM64 的双页表寄存器：</p>
+<ul>
+<li><code>TTBR0_EL1</code>：负责低地址空间（虚拟地址高位全 <code>0</code>，平时给用户进程用）。</li>
+<li><code>TTBR1_EL1</code>：负责高地址空间（虚拟地址高位全 <code>1</code>，内核专用）。</li>
+</ul>
+<p>打开 MMU 的指令执行完后，CPU 下一条指令的 PC 地址依然是<strong>物理地址</strong>！此时 MMU 已生效，CPU 会拿这个物理地址当虚拟地址去查页表。如果没有一张“虚拟地址等于物理地址”的过渡页表，CPU 会在打开 MMU 的下一纳秒直接触发缺页异常死机。因此，内核把开启 MMU 那一小段代码（<code>.idmap.text</code>）做成恒等映射装进 <code>TTBR0</code>，平稳渡河后，再立刻跳转到 <code>TTBR1</code> 管辖的正式内核高虚拟地址（<code>init_pg_dir</code>）。</p>
+<p>文件前面定义了 4 个汇编宏，本质上就是把 C 语言里操作多级页表的位运算写成了汇编模板：   </p>
+<ul>
+<li>**<code>create_table_entry</code>**（填单个目录项）：取下一张页表页的地址（<code>tbl + PAGE_SIZE</code>），拼上目录项类型标志 <code>PMD_TYPE_TABLE</code>，按虚拟地址 <code>virt &gt;&gt; shift &amp; (ptrs - 1)</code> 算出下标，写入当前页表，并把 <code>tbl</code> 指针推进到下一级页表。</li>
+<li>**<code>populate_entries</code>**（批量填表循环）：相当于一个 <code>do &#123; tbl[index] = rtbl | flags; rtbl += inc; index++; &#125; while (index &lt;= eindex);</code> 循环，既能批量填中间目录项（每次递增 <code>PAGE_SIZE</code>），也能填最后一级物理块映射（每次递增 <code>SWAPPER_BLOCK_SIZE</code>，如 2MB）。</li>
+<li>**<code>compute_indices</code>**（计算起止索引）：给定虚拟地址区间 <code>[vstart, vend]</code>，右移 <code>shift</code> 位并取掩码，算出起始下标 <code>istart</code>、结束下标 <code>iend</code>；如果上一级页表跨了多个表项（<code>count &gt; 0</code>），说明下一级页表由多页组成，把 <code>iend</code> 加上 <code>count * ptrs</code> 进行线性展平，最后算出本级跨了多少项返回给 <code>count</code>。</li>
+<li>**<code>map_memory</code>**（多级页表全自动映射流水线）：把上面两个宏串起来！将 <code>vend - 1</code> 转为闭区间，依次对 <strong>PGD</strong> -&gt;（若页表级数&gt;3则填 <strong>PUD</strong>）-&gt;（若级数&gt;2则填 <strong>PMD</strong>）-&gt; <strong>最底层 Block&#x2F;PTE</strong> 调用 <code>compute_indices</code> + <code>populate_entries</code>，一口气把虚拟区间 <code>[vstart, vend)</code> 映射到连续物理内存 <code>phys</code>。</li>
+</ul>
+<p>__create_page_tables</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br><span class="line">55</span><br><span class="line">56</span><br><span class="line">57</span><br><span class="line">58</span><br><span class="line">59</span><br><span class="line">60</span><br><span class="line">61</span><br><span class="line">62</span><br><span class="line">63</span><br><span class="line">64</span><br><span class="line">65</span><br><span class="line">66</span><br><span class="line">67</span><br><span class="line">68</span><br><span class="line">69</span><br><span class="line">70</span><br><span class="line">71</span><br><span class="line">72</span><br><span class="line">73</span><br><span class="line">74</span><br><span class="line">75</span><br><span class="line">76</span><br><span class="line">77</span><br><span class="line">78</span><br><span class="line">79</span><br><span class="line">80</span><br><span class="line">81</span><br><span class="line">82</span><br><span class="line">83</span><br><span class="line">84</span><br><span class="line">85</span><br><span class="line">86</span><br></pre></td><td class="code"><pre><code class="hljs plaintext">SYM_FUNC_START_LOCAL(__create_page_tables)<br>  mov	x28, lr                         // 无栈可用！先把返回地址暂存在 x28，防止被 bl 覆盖<br><br>  /* 1. 清理 init_pg_dir 对应的旧缓存，并把整片页表内存清零 */<br>  adrp	x0, init_pg_dir             // x0 = init_pg_dir 物理起始地址<br>  adrp	x1, init_pg_end             // x1 = init_pg_dir 物理结束地址<br>  bl	dcache_inval_poc                // 先作废脏 D-Cache 行<br><br>  adrp	x0, init_pg_dir<br>  adrp	x1, init_pg_end<br>  sub	x1, x1, x0                      // x1 = 总字节数<br>1:  stp	xzr, xzr, [x0], #16             // 每次写 16 字节 0，同时 x0 += 16<br>  stp	xzr, xzr, [x0], #16             // 展开 4 次，一轮循环清零 64 字节<br>  stp	xzr, xzr, [x0], #16<br>  stp	xzr, xzr, [x0], #16<br>  subs	x1, x1, #64                 // 剩余字节数 -= 64，并更新标志位<br>  b.ne	1b                          // 没清完就跳回标签 1:<br><br>  mov_q	x7, SWAPPER_MM_MMUFLAGS     // x7 = 页表项属性标志（普通可缓存内存、可读可写等）<br><br>  /* 2. 准备构建恒等映射页表 (idmap_pg_dir) */<br>  adrp	x0, idmap_pg_dir            // x0 = 恒等映射页表基址<br>  adrp	x3, __idmap_text_start      // x3 = .idmap.text 物理起始地址<br><br>#ifdef CONFIG_ARM64_VA_BITS_52          // 如果内核配置支持 52 位超大虚拟地址<br>  mrs_s	x6, SYS_ID_AA64MMFR2_EL1    // 查 CPU 硬件寄存器：是否真支持 52 位 VA？<br>  and	x6, x6, #(0xf &lt;&lt; ID_AA64MMFR2_LVA_SHIFT)<br>  mov	x5, #52<br>  cbnz	x6, 1f                      // 支持就保持 x5 = 52，跳到 1:<br>#endif<br>  mov	x5, #VA_BITS_MIN                // 否则使用默认虚拟地址位数（如 48 位）<br>1:<br>  adr_l	x6, vabits_actual           // 将实际生效的虚拟地址位数存入全局变量 vabits_actual<br>  str	x5, [x6]<br>  dmb	sy<br>  dc	ivac, x6                        // 屏障 + 刷缓存<br><br>  /* 3. 处理高物理地址边缘情况：如果 RAM 物理地址极高，超出了默认 VA_BITS 表示范围 */<br>  adrp	x5, __idmap_text_end        // 取恒等映射结束物理地址<br>  clz	x5, x5                          // 计算前导 0 个数（刚好等于硬件需要的最小 T0SZ 值）<br>  cmp	x5, TCR_T0SZ(VA_BITS_MIN)       // 默认虚拟地址宽度够覆盖这个物理地址吗？<br>  b.ge	1f                          // 够用就跳过扩展，直接去 1:<br><br>  adr_l	x6, idmap_t0sz              // 不够用：记录扩展后的 T0SZ 到 idmap_t0sz<br>  str	x5, [x6]<br>  dmb	sy<br>  dc	ivac, x6<br><br>#if (VA_BITS &lt; 48)                      // 若原本虚拟地址 &lt; 48位，则额外加一层顶层页表<br>  mov	x4, EXTRA_PTRS<br>  create_table_entry x0, x3, EXTRA_SHIFT, x4, x5, x6<br>#else                                   // 若原本就是 48位，则只需扩大顶层页表的表项个数<br>  mov	x4, #1 &lt;&lt; (PHYS_MASK_SHIFT - PGDIR_SHIFT)<br>  str_l	x4, idmap_ptrs_per_pgd, x5<br>#endif<br>1:<br>  /* 4. 正式填写恒等映射页表：将 [__idmap_text_start, __idmap_text_end] 映射到自身(VA==PA) */<br>  ldr_l	x4, idmap_ptrs_per_pgd      // 读出 PGD 表项数<br>  adr_l	x6, __idmap_text_end        // 结束地址<br>  // 参数: 页表基址x0, 临时rtbl=x1, vstart=x3, vend=x6, 属性x7, phys=x3(VA==PA!), pgds=x4<br>  map_memory x0, x1, x3, x6, x7, x3, x4, x10, x11, x12, x13, x14<br><br>  /* 5. 正式填写内核映像页表 (init_pg_dir)：将整个内核代码/数据映射到高虚拟地址 */<br>  adrp	x0, init_pg_dir             // x0 = 内核临时页表基址<br>  mov_q	x5, KIMAGE_VADDR            // x5 = 编译期内核虚拟起始地址 (__va(_text))<br>  add	x5, x5, x23                     // 加上偏移量 x23（首次为对齐偏差，KASLR重启时为随机偏移）<br>  mov	x4, PTRS_PER_PGD<br>  adrp	x6, _end                    // 运行时内核物理结束地址<br>  adrp	x3, _text                   // 运行时内核物理起始地址<br>  sub	x6, x6, x3                      // 计算内核镜像长度 (_end - _text)<br>  add	x6, x6, x5                      // x6 = 运行时内核虚拟结束地址<br>  // 将虚拟区间 [x5, x6) 映射到物理地址 x3<br>  map_memory x0, x1, x5, x6, x7, x3, x4, x10, x11, x12, x13, x14<br><br>  /* 6. 写完页表后，再次作废两张页表的 D-Cache，防止 CPU 投机预取污染缓存 */<br>  dmb	sy<br>  adrp	x0, idmap_pg_dir<br>  adrp	x1, idmap_pg_end<br>  bl	dcache_inval_poc<br><br>  adrp	x0, init_pg_dir<br>  adrp	x1, init_pg_end<br>  bl	dcache_inval_poc<br><br>  ret	x28                             // 用开头保存的 x28 返回 primary_entry<br>SYM_FUNC_END(__create_page_tables)<br></code></pre></td></tr></table></figure>
+
+<p>回到 <code>primary_entry</code> 后，紧接着调用 <code>bl __cpu_setup</code>（定义在 <code>proc.S</code>），它会把页表内存属性（MAIR）、页表大小与级数控制（TCR）配置好，并把<strong>即将用于打开 MMU 的 <code>SCTLR_EL1</code> 目标值放在 <code>x0</code> 里返回</strong>，随后跳入 <code>__primary_switch</code>。</p>
+<h3 id="开启MMU、重定位与KASLR二次切换"><a href="#开启MMU、重定位与KASLR二次切换" class="headerlink" title="开启MMU、重定位与KASLR二次切换"></a>开启MMU、重定位与KASLR二次切换</h3><p>这部分全部位于 <code>.idmap.text</code> 段，也就是说，<strong>它们被恒等映射保护着</strong>，在 MMU 开关的瞬间不会“脚底踩空”。 </p>
+<p>__enable_mmu</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br></pre></td><td class="code"><pre><code class="hljs plaintext">/* 入参: x0 = 打开MMU所需的 SCTLR_EL1 值, x1 = 内核页表(TTBR1)物理地址 */<br>SYM_FUNC_START(__enable_mmu)<br>  /* 1. 硬件体检：检查 CPU 是否支持内核编译时选定的页粒度（4KB / 16KB / 64KB） */<br>  mrs	x2, ID_AA64MMFR0_EL1            // 读取内存特性寄存器<br>  ubfx	x2, x2, #ID_AA64MMFR0_TGRAN_SHIFT, 4  // 提取支持的页粒度字段<br>  cmp     x2, #ID_AA64MMFR0_TGRAN_SUPPORTED_MIN<br>  b.lt    __no_granule_support        // 不支持就跳去报错并死循环休眠（停机）<br>  cmp     x2, #ID_AA64MMFR0_TGRAN_SUPPORTED_MAX<br>  b.gt    __no_granule_support<br><br>  /* 2. 更新启动状态为 0（正常） */<br>  update_early_cpu_boot_status 0, x2, x3<br><br>  /* 3. 装载双页表基址寄存器 TTBR0 和 TTBR1 */<br>  adrp	x2, idmap_pg_dir            // x2 = 恒等映射页表地址<br>  phys_to_ttbr x1, x1                 // 转换为硬件寄存器格式（处理52位物理地址编码）<br>  phys_to_ttbr x2, x2<br>  msr	ttbr0_el1, x2                   // TTBR0_EL1 = idmap_pg_dir（低地址恒等映射）<br>  offset_ttbr1 x1, x3                 // 若52位VA下需要偏移则调整 x1<br>  msr	ttbr1_el1, x1                   // TTBR1_EL1 = init_pg_dir（高地址内核映射）<br>  isb                                 // 同步流水线，确保页表地址已装入硬件<br><br>  /* 4. 【历史性时刻】写入 SCTLR_EL1，正式打开 MMU 和 Cache！ */<br>  set_sctlr_el1	x0<br><br>  ret                                 // 此时 MMU 已开，借着 TTBR0 恒等映射平稳返回！<br>SYM_FUNC_END(__enable_mmu)<br></code></pre></td></tr></table></figure>
+
+<p>__relocate_kernel:如果内核加载地址有偏差或开启了 KASLR（把内核整体平移了 <code>x23</code> 字节），代码中大量写死的全局指针（如函数指针表）都还是旧地址，必须按 ELF 重定位表原地修正：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br></pre></td><td class="code"><pre><code class="hljs plaintext">SYM_FUNC_START_LOCAL(__relocate_kernel)<br>  /* 第一部分：处理标准 RELA 重定位表 */<br>  ldr	w9, =__rela_offset              // 读出 .rela 表相对内核开头的偏移<br>  ldr	w10, =__rela_size               // 读出 .rela 表总大小<br>  mov_q	x11, KIMAGE_VADDR<br>  add	x11, x11, x23                   // x11 = 当前内核实际虚拟基址<br>  add	x9, x9, x11                     // x9 = .rela 起始虚拟地址（遍历指针）<br>  add	x10, x9, x10                    // x10 = .rela 结束虚拟地址<br><br>0:  cmp	x9, x10                         // 遍历完了吗？<br>  b.hs	1f                          // 完了就去处理下一张表 (标签 1:)<br>  ldp	x12, x13, [x9], #24             // 读取一个 24 字节的 Rela 条目：x12=偏移, x13=类型，x9+=24<br>  ldr	x14, [x9, #-8]                  // x14 = 加数 (addend，原编译期虚拟地址)<br>  cmp	w13, #R_AARCH64_RELATIVE        // 只处理相对重定位类型<br>  b.ne	0b<br>  add	x14, x14, x23                   // 新地址 = 原地址 + 偏移量 x23<br>  str	x14, [x12, x23]                 // 把新地址写回目标内存位置 *(x12 + x23)<br>  b	0b<br><br>1:  /* 第二部分：处理压缩格式的 RELR 重定位表（若开启 CONFIG_RELR） */<br>  /* RELR 格式：[基准地址(末位为0), 位图1(末位为1), 位图2(末位为1)...]<br>     每个位图的高 63 位，每一位为 1 代表后面对应连续 8 字节字需要重定位，极大压缩镜像体积 */<br>  ldr	w9, =__relr_offset<br>  ldr	w10, =__relr_size<br>  add	x9, x9, x11                     // .relr 起始地址<br>  add	x10, x9, x10                    // .relr 结束地址<br><br>  sub	x15, x23, x24                   // 计算“增量偏移”：防止 KASLR 二次重定位时重复累加！<br>  cbz	x15, 7f                         // 偏移没变化就直接退出<br>  mov	x24, x23                        // 更新 x24 记录本次已应用的偏移<br><br>2:  cmp	x9, x10<br>  b.hs	7f                          // 遍历结束<br>  ldr	x11, [x9], #8                   // 取一个 8 字节条目<br>  tbnz	x11, #0, 3f                 // 如果最低位 bit0 == 1，说明这是位图，跳去标签 3:<br>  add	x13, x11, x23                   // 否则这是基准地址：加上 x23<br>  ldr	x12, [x13]                      // 原地读出旧指针<br>  add	x12, x12, x15                   // 加上增量偏移 x15<br>  str	x12, [x13], #8                  // 写回，并把 x13 指向下一个 8 字节位置（位图起点）<br>  b	2b<br><br>3:  mov	x14, x13                        // 开始扫描位图：x14 指向当前待修正地址<br>4:  lsr	x11, x11, #1                    // 右移 1 位（扔掉标志位，逐位检查剩余 63 位）<br>  cbz	x11, 6f                         // 剩下全为 0，提前结束本位图<br>  tbz	x11, #0, 5f                     // 当前 bit 为 0 则无需重定位，跳过<br>  ldr	x12, [x14]                      // 当前 bit 为 1：原地加上增量偏移 x15<br>  add	x12, x12, x15<br>  str	x12, [x14]<br>5:  add	x14, x14, #8                    // 移动到下一个 8 字节字<br>  b	4b<br>6:  add	x13, x13, #(8 * 63)             // 整个位图跨过 63 个字，准备迎接下一个位图<br>  b	2b<br>7:  ret<br>SYM_FUNC_END(__relocate_kernel)<br></code></pre></td></tr></table></figure>
+
+<p>__primary_switch:</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br></pre></td><td class="code"><pre><code class="hljs plaintext">SYM_FUNC_START_LOCAL(__primary_switch)<br>#ifdef CONFIG_RANDOMIZE_BASE<br>  mov	x19, x0                         // 备份：x19 = 开启 MMU 的 SCTLR_EL1 值<br>  mrs	x20, sctlr_el1                  // 备份：x20 = 当前关闭 MMU 的旧 SCTLR_EL1 值<br>#endif<br><br>  adrp	x1, init_pg_dir             // 准备内核页表基址<br>  bl	__enable_mmu                    // 【第1次开 MMU！】<br><br>#ifdef CONFIG_RELOCATABLE<br>#ifdef CONFIG_RELR<br>  mov	x24, #0                         // 初始 RELR 偏移清零<br>#endif<br>  bl	__relocate_kernel               // 按物理对齐偏差做第 1 次重定位<br><br>#ifdef CONFIG_RANDOMIZE_BASE            /* 如果启用了 KASLR 随机地址保护 */<br>  ldr	x8, =__primary_switched         // 【关键】加载编译期绝对高虚拟地址（TTBR1空间）！<br>  adrp	x0, __PHYS_OFFSET           // 参数 x0 = 内核物理起始地址<br>  blr	x8                              // 跳入虚拟地址世界的 __primary_switched（带返回预期！）<br><br>  /* 【只有需要启用 KASLR 时才会返回到这里！此时 x23 已经装上了随机偏移量】 */<br>  pre_disable_mmu_workaround<br>  msr	sctlr_el1, x20                  // 1. 临时关闭 MMU（恢复旧 SCTLR_EL1）<br>  isb<br>  bl	__create_page_tables            // 2. 用新的随机偏移 x23 重新生成内核页表！<br><br>  tlbi	vmalle1                     // 3. 彻底清空旧的 TLB 快表缓存<br>  dsb	nsh<br>  isb<br><br>  set_sctlr_el1	x19                 // 4. 【第2次开 MMU！】切换到随机化后的虚拟地址空间<br>  bl	__relocate_kernel               // 5. 按新偏移再重定位一次指针<br>#endif<br>#endif<br>  ldr	x8, =__primary_switched         // 再次加载 __primary_switched 的高虚拟地址<br>  adrp	x0, __PHYS_OFFSET<br>  br	x8                              // 无条件跳转（一去不复返），彻底告别物理地址阶段！<br>SYM_FUNC_END(__primary_switch)<br></code></pre></td></tr></table></figure>
+
+<h3 id="搭建C语言环境"><a href="#搭建C语言环境" class="headerlink" title="搭建C语言环境"></a>搭建C语言环境</h3><p>进入 <code>__primary_switched</code> 时，PC 指针已经处于 <code>0xffff...</code> 开头的高位内核虚拟地址。要运行庞大的 C 语言内核，必须补齐最后几块拼图：<strong>0 号进程的内核栈、<code>current</code> 指针、Per-CPU 偏移、异常向量表、清零 <code>.bss</code> 段</strong>。</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br></pre></td><td class="code"><pre><code class="hljs plaintext">.macro  init_cpu_task tsk, tmp1, tmp2<br>  msr	sp_el0, \tsk                    // 巧妙借用 sp_el0 存放 current 指针（指向 task_struct）<br><br>  ldr	\tmp1, [\tsk, #TSK_STACK]       // 取出 tsk-&gt;stack（内核栈底）<br>  add	sp, \tmp1, #THREAD_SIZE         // 加上栈大小得到栈顶（栈向下生长）<br>  sub	sp, sp, #PT_REGS_SIZE           // 顶部预留 pt_regs 结构体空间，正式设好 sp！<br><br>  stp	xzr, xzr, [sp, #S_STACKFRAME]   // 在栈顶放入 (0, 0) 作为栈回溯（unwinder）的终止哨兵<br>  add	x29, sp, #S_STACKFRAME          // 设好帧指针 FP (x29)<br><br>  scs_load_current                    // 若开启 Shadow Call Stack 安全防护，加载影子栈<br><br>  adr_l	\tmp1, __per_cpu_offset     // 取出 per-cpu 偏移表基址<br>  ldr	w\tmp2, [\tsk, #TSK_CPU]        // 取出当前进程绑定的 CPU 编号<br>  ldr	\tmp1, [\tmp1, \tmp2, lsl #3]   // 查表得到 __per_cpu_offset[cpu]<br>  set_this_cpu_offset \tmp1           // 写入硬件寄存器（如 tpidr_el1），从此支持 Per-CPU 变量<br>.endm<br></code></pre></td></tr></table></figure>
+
+<p><code>__primary_switched</code> 逐行拆解</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br></pre></td><td class="code"><pre><code class="hljs plaintext">/* 此时 MMU 已开启，x0 = __PHYS_OFFSET */<br>SYM_FUNC_START_LOCAL(__primary_switched)<br>  adr_l	x4, init_task               // 找到内核静态定义的 0 号进程（swapper / idle 进程）<br>  init_cpu_task x4, x5, x6            // 用上面的宏绑定栈、current 指针和 Per-CPU 变量！<br><br>  adr_l	x8, vectors                 // 加载正式的内核异常向量表（位于 entry.S）<br>  msr	vbar_el1, x8                    // 写入 VBAR_EL1：从此中断、缺页、系统调用都有人接管了<br>  isb<br><br>  stp	x29, x30, [sp, #-16]!           // 将帧指针和返回地址压栈（终于有栈可用了！）<br>  mov	x29, sp<br><br>  str_l	x21, __fdt_pointer, x5      // 把开头一直攒在 x21 的设备树地址存进 C 全局变量 __fdt_pointer<br><br>  ldr_l	x4, kimage_vaddr            // 读出内核编译期虚拟起始地址 _text（定义在下方的 .rodata 段）<br>  sub	x4, x4, x0                      // 算出 虚拟地址 - 物理地址 的差值<br>  str_l	x4, kimage_voffset, x5      // 存入 kimage_voffset，供内核以后做虚拟/物理地址快速换算<br><br>  // 清空 .bss 段（对应 C 语言未初始化全局变量必须为 0 的规范）<br>  adr_l	x0, __bss_start             // dst = __bss_start<br>  mov	x1, xzr                         // val = 0<br>  adr_l	x2, __bss_stop<br>  sub	x2, x2, x0                      // len = __bss_stop - __bss_start<br>  bl	__pi_memset                     // 调用 memset 清零<br>  dsb	ishst                           // 内存屏障：确保页表遍历硬件(PTW)能看到清零后的内存<br><br>#if defined(CONFIG_KASAN_GENERIC) || defined(CONFIG_KASAN_SW_TAGS)<br>  bl	kasan_early_init                // 若开启 KASAN 内存越界检测，做早期初始化<br>#endif<br>  mov	x0, x21                         // 把设备树物理地址作为参数传入<br>  bl	early_fdt_map                   // 早期映射设备树，让内核能用 C 代码读取设备树信息<br>  bl	init_feature_override           // 解析启动参数里对 CPU 特性的手动覆盖选项<br><br>#ifdef CONFIG_RANDOMIZE_BASE            /* KASLR 核心判断点 */<br>  tst	x23, ~(MIN_KIMG_ALIGN - 1)      // 测试 x23 高位：是不是已经做过随机化了？<br>  b.ne	0f                          // 已经随机化过了，直接跳去标签 0: 继续启动！<br>  bl	kaslr_early_init                // 还没随机化：调用 C 函数解析 FDT 生成随机偏移量返回到 x0<br>  cbz	x0, 0f                          // 返回 0 说明没开 KASLR，直接去标签 0:<br>  orr	x23, x23, x0                    // 把随机偏移合并进 x23<br>  ldp	x29, x30, [sp], #16             // 弹出刚才压栈的返回地址<br>  ret                                 // 返回到 __primary_switch，触发“关MMU-&gt;重建页表-&gt;重开MMU”！<br>0:<br>#endif<br>  bl	switch_to_vhe                   // 若硬件支持 VHE，将内核升级到 EL2 运行（提高虚拟化性能）<br>  ldp	x29, x30, [sp], #16             // 恢复栈平衡<br>  bl	start_kernel                    // 【终点站】正式进入 init/main.c 的 C 语言世界！<br>  ASM_BUG()                           // start_kernel 永不返回；万一返回则触发硬件宕机异常<br>SYM_FUNC_END(__primary_switched)<br></code></pre></td></tr></table></figure>
+
+<p>主核（CPU 0）跑完上述流程进入 <code>start_kernel()</code> 后，其余从核（CPU 1, 2, 3…）一开始都在沉睡或原地等待。等主核在 C 语言里把调度器、正式页表 <code>swapper_pg_dir</code> 等基础设施建好后，才会唤醒从核，从核执行的就是 <code>head.S</code> 中后段的这几个函数：   </p>
+<ol>
+<li><strong>两种唤醒入口</strong>：<ul>
+<li><strong><code>secondary_holding_pen</code>（“待命围栏”自旋模式）</strong>：上电时所有从核被放进这里。先调 <code>init_kernel_el</code> 和 <code>set_cpu_boot_mode_flag</code>；读取 <code>mpidr_el1</code> 拿到自己的硬件核 ID；然后进入 <code>pen:</code> 死循环，不断对比内存里的 <code>secondary_holding_pen_release</code> 是否等于自己的 ID，不相等就执行 <code>wfe</code>（Wait For Event）省电小睡；一旦主核把它的 ID 填进去并唤醒，它就跳出循环进入 <code>secondary_startup</code>。</li>
+<li><strong><code>secondary_entry</code>（现代 PSCI 动态拉起模式）</strong>：常见于手机&#x2F;服务器。从核平时根本不通电，主核通过固件接口逐个给从核上电并直接指到这里，完成 <code>init_kernel_el</code> 和 <code>set_cpu_boot_mode_flag</code> 后直接跳 <code>secondary_startup</code>。</li>
+</ul>
+</li>
+<li><strong>从核统一开机流程（<code>secondary_startup</code> -&gt; <code>__secondary_switched</code>）</strong>：<ul>
+<li><code>secondary_startup</code>：调用 <code>switch_to_vhe</code> -&gt; <code>__cpu_secondary_check52bitva</code>（核验从核是否像主核一样支持 52 位虚拟地址，防止大小核特性不一致，不支持则写错并停机）-&gt; <code>__cpu_setup</code> -&gt; **直接加载主核早已建好的正式页表 <code>swapper_pg_dir</code>**（不需要再建 <code>init_pg_dir</code>）-&gt; <code>__enable_mmu</code> 开 MMU -&gt; 跳转到 <code>__secondary_switched</code>。</li>
+<li><code>__secondary_switched</code>：加载正式异常向量表 <code>vectors</code> -&gt; 从主核提前写好的 <code>secondary_data</code> 里读出给本核准备的 <code>idle</code> 进程结构体（如果读出来是空指针，说明从核醒得太慢、主核已经不等它了，跳去 <code>__secondary_too_slow</code> 永久休眠）-&gt; 调用 <code>init_cpu_task</code> 绑好栈和 <code>current</code> -&gt; 若开启指针认证（PAC）则初始化密钥 <code>ptrauth_keys_init_cpu</code> -&gt; 调用 <code>bl secondary_start_kernel</code> 进入从核的 C 语言世界，正式加入多核调度大家庭！</li>
+</ul>
+</li>
+</ol>
+<h1 id="start-kernel"><a href="#start-kernel" class="headerlink" title="start_kernel"></a>start_kernel</h1></article><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/linux-init-android/">linux init android</a></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related" href="/posts/android-bootloader/" title="Android启动专题：Bootloader"><img class="cover" src="/img/covers/sunrise.svg" onerror="onerror=null;src='/img/cover-fallback.svg'" alt="cover of previous post" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">Android启动专题：Bootloader</div></div><div class="info-2"><div class="info-item-1">  手机启动时，Android 应用还没有进程可运行，连 Linux 也尚未开始执行。按下电源键之后，硬件先让 CPU 能取到第一条指令。随后，每级固件只准备下一段代码所需的环境，直到最后一级把 Linux 内核、设备树和启动参数放好。 每一次启动交接都像调用一个有前置条件的入口。 第一级的入口由 SoC 硬件规定，后续入口由映像格式或启动协议规定。读每一个阶段时，可以问谁在执行、它能用哪块内存、它把什么交给下一阶段。 本文以 ARM64 Android 设备的冷启动、正常进入系统为主线。SoC 指把 CPU...</div></div></div></a><a class="pagination-related" href="/photography/blue-hour-grade/" title="雨后蓝调的调色笔记"><img class="cover" src="/img/covers/aurora.svg" onerror="onerror=null;src='/img/cover-fallback.svg'" alt="cover of next post" loading='lazy'><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">雨后蓝调的调色笔记</div></div><div class="info-2"><div class="info-item-1">雨后的街道同时存在两种光。天空照亮墙面和路面，店内灯光照亮窗格，再沿积水反射到前景。调色时，我会先分清哪些颜色属于光源，哪些属于被照亮的表面。这一点可以从店窗和对应的倒影看出来。   白平衡先落在墙面找一块避开店灯直射、色彩较淡的墙面作为参考。蓝调时刻可以保留一点蓝灰，调整色温时注意阴影中的偏紫和偏青。如果店窗从暖黄慢慢变成过饱和的橙红，先停下来，下一步单独修它。 用明暗把视线引到店窗轻提中间调，让湿路上的砖纹和车辙还能辨认。高光可以单独压一点，目标是恢复窗格边界和地面反光的纹理。黑位下移前，先放大检查自行车...</div></div></div></a></nav></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/cover-fallback.svg'" alt="avatar"/ loading='lazy'></div><div class="author-info-name">AIBernard</div><div class="author-info-description">记录技术、思考与生活</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">9</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">28</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">6</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/aibernard"><i class="fab fa-github"></i><span>访问 GitHub</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/aibernard" target="_blank" title="GitHub"><i class="fab fa-github" style="color: #24292f;"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">认真记录每一次探索。
+
+这个博客用于沉淀技术实践、学习笔记与生活片段。
+</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-1"><a class="toc-link" href="#head-S"><span class="toc-number">1.</span> <span class="toc-text">head.S</span></a><ol class="toc-child"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%B7%B2%E5%B0%B1%E7%BB%AA%E6%9D%A1%E4%BB%B6"><span class="toc-number">1.1.</span> <span class="toc-text">已就绪条件</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E6%9C%AA%E5%B0%B1%E7%BB%AA%E6%9D%A1%E4%BB%B6"><span class="toc-number">1.2.</span> <span class="toc-text">未就绪条件</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E8%A7%A3%E6%9E%90head-S"><span class="toc-number">1.3.</span> <span class="toc-text">解析head.S</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E9%98%B6%E6%AE%B50-%E9%95%9C%E5%83%8F%E5%A4%B4"><span class="toc-number">1.3.1.</span> <span class="toc-text">阶段0 镜像头</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E9%98%B6%E6%AE%B51-%E7%89%B9%E6%9D%83%E7%BA%A7%E5%88%9D%E5%A7%8B%E5%8C%96%E4%B8%8E%E9%99%8D%E7%BA%A7"><span class="toc-number">1.3.2.</span> <span class="toc-text">阶段1 特权级初始化与降级</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%BB%BA%E7%AB%8B%E6%97%A9%E6%9C%9F%E9%A1%B5%E8%A1%A8"><span class="toc-number">1.3.3.</span> <span class="toc-text">建立早期页表</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%BC%80%E5%90%AFMMU%E3%80%81%E9%87%8D%E5%AE%9A%E4%BD%8D%E4%B8%8EKASLR%E4%BA%8C%E6%AC%A1%E5%88%87%E6%8D%A2"><span class="toc-number">1.3.4.</span> <span class="toc-text">开启MMU、重定位与KASLR二次切换</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E6%90%AD%E5%BB%BAC%E8%AF%AD%E8%A8%80%E7%8E%AF%E5%A2%83"><span class="toc-number">1.3.5.</span> <span class="toc-text">搭建C语言环境</span></a></li></ol></li></ol></li><li class="toc-item toc-level-1"><a class="toc-link" href="#start-kernel"><span class="toc-number">2.</span> <span class="toc-text">start_kernel</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/photography/mist-on-li-river/" title="漓江晨雾里的第一班船"><img src="/img/covers/lagoon.svg" onerror="this.onerror=null;this.src='/img/cover-fallback.svg'" alt="漓江晨雾里的第一班船"/ loading='lazy'></a><div class="content"><a class="title" href="/photography/mist-on-li-river/" title="漓江晨雾里的第一班船">漓江晨雾里的第一班船</a><time datetime="2026-12-02T00:30:00.000Z" title="发表于 2026-12-02 08:30:00">2026-12-02</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/photography/window-light-study/" title="一扇窗，三种影子"><img src="/img/covers/sunrise.svg" onerror="this.onerror=null;this.src='/img/cover-fallback.svg'" alt="一扇窗，三种影子"/ loading='lazy'></a><div class="content"><a class="title" href="/photography/window-light-study/" title="一扇窗，三种影子">一扇窗，三种影子</a><time datetime="2026-12-02T00:10:00.000Z" title="发表于 2026-12-02 08:10:00">2026-12-02</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/photography/blue-hour-grade/" title="雨后蓝调的调色笔记"><img src="/img/covers/aurora.svg" onerror="this.onerror=null;this.src='/img/cover-fallback.svg'" alt="雨后蓝调的调色笔记"/ loading='lazy'></a><div class="content"><a class="title" href="/photography/blue-hour-grade/" title="雨后蓝调的调色笔记">雨后蓝调的调色笔记</a><time datetime="2026-12-01T23:50:00.000Z" title="发表于 2026-12-02 07:50:00">2026-12-02</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/posts/android-start-kernel/" title="Android启动专题：start_kernel"><img src="/img/covers/lagoon.svg" onerror="this.onerror=null;this.src='/img/cover-fallback.svg'" alt="Android启动专题：start_kernel"/ loading='lazy'></a><div class="content"><a class="title" href="/posts/android-start-kernel/" title="Android启动专题：start_kernel">Android启动专题：start_kernel</a><time datetime="2026-11-16T14:16:08.000Z" title="发表于 2026-11-16 22:16:08">2026-11-16</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/posts/android-bootloader/" title="Android启动专题：Bootloader"><img src="/img/covers/sunrise.svg" onerror="this.onerror=null;this.src='/img/cover-fallback.svg'" alt="Android启动专题：Bootloader"/ loading='lazy'></a><div class="content"><a class="title" href="/posts/android-bootloader/" title="Android启动专题：Bootloader">Android启动专题：Bootloader</a><time datetime="2026-11-15T09:49:11.000Z" title="发表于 2026-11-15 17:49:11">2026-11-15</time></div></div></div></div></div></div></main><footer id="footer"><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2026 By AIBernard</span><span class="framework-info"><span>框架 </span><a target="_blank" rel="noopener" href="https://hexo.io">Hexo 7.3.0</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly 5.6.0</a></span></div><div class="footer_custom_text">保持好奇，持续记录。</div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js?v=5.6.0"></script><script src="/js/main.js?v=5.6.0"></script><script src="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.14/dist/fancybox/fancybox.umd.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><div class="js-pjax"><script>(() => {
+  const parseViewBox = viewBox => {
+    if (!viewBox) return null
+    const parts = viewBox.trim().split(/[\s,]+/).map(n => Number(n))
+    if (parts.length !== 4 || parts.some(n => Number.isNaN(n))) return null
+    return parts
+  }
+
+  const getSvgViewBox = svg => {
+    const attr = parseViewBox(svg.getAttribute('viewBox'))
+    if (attr) return attr
+
+    // Fallback: use bbox to build a viewBox
+    try {
+      const bbox = svg.getBBox()
+      if (bbox && bbox.width && bbox.height) return [bbox.x, bbox.y, bbox.width, bbox.height]
+    } catch (e) {
+      // getBBox may fail on some edge cases; ignore
+    }
+
+    const w = Number(svg.getAttribute('width')) || 0
+    const h = Number(svg.getAttribute('height')) || 0
+    if (w > 0 && h > 0) return [0, 0, w, h]
+    return [0, 0, 100, 100]
+  }
+
+  const setSvgViewBox = (svg, vb) => {
+    svg.setAttribute('viewBox', `${vb[0]} ${vb[1]} ${vb[2]} ${vb[3]}`)
+  }
+
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
+
+  const openSvgInNewTab = ({ source, initViewBox }) => {
+    const getClonedSvg = () => {
+      if (typeof source === 'string') {
+        const template = document.createElement('template')
+        template.innerHTML = source.trim()
+        const svg = template.content.querySelector('svg')
+        return svg ? svg.cloneNode(true) : null
+      }
+      if (source && typeof source.cloneNode === 'function') {
+        return source.cloneNode(true)
+      }
+      return null
+    }
+
+    const clone = getClonedSvg()
+    if (!clone) return
+    if (initViewBox && initViewBox.length === 4) {
+      clone.setAttribute('viewBox', initViewBox.join(' '))
+    }
+    if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    if (!clone.getAttribute('xmlns:xlink') && clone.innerHTML.includes('xlink:')) {
+      clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink')
+    }
+    // inject background to match current theme
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark'
+    const bg = getComputedStyle(document.body).backgroundColor || (isDark ? '#1e1e1e' : '#ffffff')
+    if (!clone.style.background) clone.style.background = bg
+
+    const serializer = new XMLSerializer()
+    const svgSource = serializer.serializeToString(clone)
+    const htmlSource = `<!doctype html><html><head><meta charset="utf-8" />
+      <style>
+        html, body { width: 100%; height: 100%; margin: 0; display: flex; align-items: center; justify-content: center; background: ${bg}; }
+        svg { max-width: 100%; max-height: 100%; height: auto; width: auto; }
+      </style>
+      </head><body>${svgSource}</body></html>`
+    const blob = new Blob([htmlSource], { type: 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    window.open(url, '_blank', 'noopener')
+
+    setTimeout(() => URL.revokeObjectURL(url), 5000)
+  }
+
+  const attachMermaidViewerButton = wrap => {
+    let btn = wrap.querySelector('.mermaid-open-btn')
+    if (!btn) {
+      btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'mermaid-open-btn'
+      wrap.appendChild(btn)
+    }
+
+    btn.innerHTML = '<i class="fa fa-search fa-fw" aria-hidden="true"></i>'
+
+    if (!btn.__mermaidViewerBound) {
+      btn.addEventListener('click', e => {
+        e.preventDefault()
+        e.stopPropagation()
+        const svg = wrap.__mermaidOriginalSvg || wrap.querySelector('svg')
+        if (!svg) return
+        const initViewBox = wrap.__mermaidInitViewBox
+        openSvgInNewTab({ source: svg, initViewBox })
+      })
+      btn.__mermaidViewerBound = true
+    }
+  }
+
+  // Zoom around a point (px, py) in the SVG viewport (in viewBox coordinates)
+  const zoomAtPoint = (vb, factor, px, py) => {
+    const w = vb[2] * factor
+    const h = vb[3] * factor
+    const nx = px - (px - vb[0]) * factor
+    const ny = py - (py - vb[1]) * factor
+    return [nx, ny, w, h]
+  }
+
+  const initMermaidGestures = wrap => {
+    // Clean up previous event listeners and pending frames
+    if (wrap.__mermaidAbortController) {
+      wrap.__mermaidAbortController.abort()
+      if (wrap.__mermaidRafId) cancelAnimationFrame(wrap.__mermaidRafId)
+    }
+    const ac = new AbortController()
+    wrap.__mermaidAbortController = ac
+    const svg = wrap.querySelector('svg')
+    if (!svg) return
+
+    // Ensure viewBox exists so gestures always work
+    const initVb = getSvgViewBox(svg)
+    wrap.__mermaidInitViewBox = initVb
+    wrap.__mermaidCurViewBox = initVb.slice()
+    setSvgViewBox(svg, initVb)
+    // Disable default gestures to prevent scroll chaining and pinch-zoom penetration in Chrome
+    svg.style.touchAction = 'none'
+
+    // Cache BoundingClientRect, throttled on scroll to reduce reflow
+    let cachedRect = svg.getBoundingClientRect()
+    let rectDirty = false
+    const markRectDirty = () => { rectDirty = true }
+    window.addEventListener('resize', markRectDirty, { signal: ac.signal })
+    window.addEventListener('scroll', markRectDirty, { signal: ac.signal, capture: true })
+    const getRect = () => {
+      if (rectDirty) {
+        cachedRect = svg.getBoundingClientRect()
+        rectDirty = false
+      }
+      return cachedRect
+    }
+
+    // Precompute clamp bounds from initial viewBox
+    const minW = initVb[2] * 0.1
+    const maxW = initVb[2] * 10
+    const minH = initVb[3] * 0.1
+    const maxH = initVb[3] * 10
+    const clampVb = vb => {
+      const out = vb.slice()
+      out[2] = clamp(out[2], minW, maxW)
+      out[3] = clamp(out[3], minH, maxH)
+      return out
+    }
+
+    // Throttle DOM updates using requestAnimationFrame
+    let pendingVb = null
+    let rafId = null
+    const applyVb = () => {
+      if (pendingVb) {
+        wrap.__mermaidCurViewBox = pendingVb
+        setSvgViewBox(svg, pendingVb)
+        pendingVb = null
+      }
+      rafId = null
+      wrap.__mermaidRafId = null
+    }
+    const setCurVb = vb => {
+      pendingVb = clampVb(vb)
+      if (!rafId) {
+        rafId = requestAnimationFrame(applyVb)
+        wrap.__mermaidRafId = rafId
+      }
+    }
+
+    const state = {
+      pointers: new Map(),
+      startVb: null,
+      startDist: 0,
+      lastPointerX: 0,
+      lastPointerY: 0
+    }
+
+    const onPointerDown = e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      svg.setPointerCapture(e.pointerId)
+      const curVb = wrap.__mermaidCurViewBox
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (state.pointers.size === 1) {
+        state.startVb = curVb.slice()
+        state.lastPointerX = e.clientX
+        state.lastPointerY = e.clientY
+      } else if (state.pointers.size === 2) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        state.startDist = Math.hypot(dx, dy)
+        state.startVb = curVb.slice()
+      }
+    }
+
+    const onPointerMove = e => {
+      if (!state.pointers.has(e.pointerId)) return
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      if (state.pointers.size === 1 && state.startVb) {
+        const p = state.pointers.values().next().value
+        const dxClient = p.x - state.lastPointerX
+        const dyClient = p.y - state.lastPointerY
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+        const dx = dxClient * (curVb[2] / rect.width)
+        const dy = dyClient * (curVb[3] / rect.height)
+        setCurVb([curVb[0] - dx, curVb[1] - dy, curVb[2], curVb[3]])
+        return
+      }
+      if (state.pointers.size === 2 && state.startVb && state.startDist > 0) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        const dist = Math.hypot(dx, dy)
+        if (!dist) return
+        const factor = state.startDist / dist
+        const cx = (pts[0].x + pts[1].x) / 2
+        const cy = (pts[0].y + pts[1].y) / 2
+        const px = curVb[0] + (cx - rect.left) * (curVb[2] / rect.width)
+        const py = curVb[1] + (cy - rect.top) * (curVb[3] / rect.height)
+        setCurVb(zoomAtPoint(state.startVb, factor, px, py))
+      }
+    }
+
+    const onPointerUpOrCancel = e => {
+      // Release PointerCapture to avoid event capture anomalies
+      if (svg.hasPointerCapture && svg.hasPointerCapture(e.pointerId)) {
+        svg.releasePointerCapture(e.pointerId)
+      }
+      state.pointers.delete(e.pointerId)
+      if (state.pointers.size === 0) {
+        state.startVb = null
+        state.startDist = 0
+      } else if (state.pointers.size === 1) {
+        const p = state.pointers.values().next().value
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+      }
+    }
+
+    const onWheel = e => {
+      // Prevent event bubbling from triggering external scroll
+      e.preventDefault()
+      e.stopPropagation()
+      // Normalize deltaY across deltaMode (Chrome uses pixels, Safari uses lines)
+      let delta = e.deltaY
+      if (e.deltaMode === 1) delta *= 16
+      else if (e.deltaMode === 2) delta *= 400
+
+      // Continuous zoom factor: smoother than fixed 1.1/0.9 steps
+      const zoomFactor = Math.pow(1.001, delta)
+
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      const px = curVb[0] + (e.clientX - rect.left) * (curVb[2] / rect.width)
+      const py = curVb[1] + (e.clientY - rect.top) * (curVb[3] / rect.height)
+      setCurVb(zoomAtPoint(curVb, zoomFactor, px, py))
+    }
+
+    const onDblClick = () => {
+      const init = wrap.__mermaidInitViewBox
+      if (init) setCurVb(init)
+    }
+
+    svg.addEventListener('pointerdown', onPointerDown, { signal: ac.signal })
+    svg.addEventListener('pointermove', onPointerMove, { signal: ac.signal })
+    svg.addEventListener('pointerup', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('pointercancel', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('wheel', onWheel, { passive: false, signal: ac.signal })
+    svg.addEventListener('dblclick', onDblClick, { signal: ac.signal })
+  }
+
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      // Clean up event listeners before removing old SVG
+      if (item.__mermaidAbortController) {
+        item.__mermaidAbortController.abort()
+      }
+      const oldSvg = item.querySelector('svg')
+      if (oldSvg) oldSvg.remove()
+      let config = {}
+      try {
+        config = mermaidSrc.dataset.config ? JSON.parse(mermaidSrc.dataset.config) : {}
+      } catch (e) {
+        console.warn('[mermaid] failed to parse dataset.config:', e)
+      }
+      if (!config.theme) {
+        config.theme = theme
+      }
+      const mermaidThemeConfig = `%%{init: ${JSON.stringify(config)}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+        if (true) initMermaidGestures(item)
+        item.__mermaidOriginalSvg = svg
+        if (true) attachMermaidViewerButton(item)
+      }
+
+      const handleError = err => {
+        console.error(`[mermaid] render failed for block #${index}:`, err)
+        const errorEl = document.createElement('div')
+        errorEl.className = 'mermaid-error'
+        errorEl.textContent = `Mermaid render error: ${err.message || err}`
+        mermaidSrc.insertAdjacentElement('afterend', errorEl)
+      }
+
+      try {
+        const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+        // mermaid v9 and v10 compatibility
+        if (typeof renderFn === 'string') {
+          renderMermaid(renderFn)
+        } else {
+          renderFn.then(({ svg }) => renderMermaid(svg)).catch(handleError)
+        }
+      } catch (err) {
+        handleError(err)
+      }
+    })
+  }
+
+  const codeToMermaid = $article => {
+    const codeMermaidEle = $article.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    const $article = document.getElementById('article-container')
+    if (!$article) return
+
+    if (false) codeToMermaid($article)
+    const $mermaid = $article.querySelectorAll('.mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@11.16.0/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script></div><script src="/js/custom.js" defer></script><script src="/js/photography.js" defer></script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><i class="fas fa-spinner fa-pulse" id="loading-status" hidden="hidden"></i><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="local-search-input"><input placeholder="搜索文章..." type="text"/></div><hr/><div id="local-search-results"></div><div class="ais-Pagination" id="local-search-pagination" style="display:none;"><ul class="ais-Pagination-list"></ul></div><div id="local-search-stats"></div></div><div id="search-mask"></div><script src="/js/search/local-search.js?v=5.6.0"></script></div></div></body></html>

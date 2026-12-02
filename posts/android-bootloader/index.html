@@ -1,0 +1,1105 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>Android启动专题：Bootloader | AIBernard</title><meta name="author" content="AIBernard"><meta name="copyright" content="AIBernard"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="从按下电源键到 Linux 内核接手，逐段理解 BootROM、SRAM、DDR 训练、Android A&#x2F;B 与 AVB，以及 ARM64 启动交接。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Android启动专题：Bootloader">
+<meta property="og:url" content="https://aibernard.github.io/posts/android-bootloader/index.html">
+<meta property="og:site_name" content="AIBernard">
+<meta property="og:description" content="从按下电源键到 Linux 内核接手，逐段理解 BootROM、SRAM、DDR 训练、Android A&#x2F;B 与 AVB，以及 ARM64 启动交接。">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://aibernard.github.io/img/covers/sunrise.svg">
+<meta property="article:published_time" content="2026-11-15T09:49:11.000Z">
+<meta property="article:modified_time" content="2026-12-02T02:47:12.000Z">
+<meta property="article:author" content="AIBernard">
+<meta property="article:tag" content="Android">
+<meta property="article:tag" content="Linux">
+<meta property="article:tag" content="Bootloader">
+<meta property="article:tag" content="ARM64">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://aibernard.github.io/img/covers/sunrise.svg"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Android启动专题：Bootloader",
+  "url": "https://aibernard.github.io/posts/android-bootloader/",
+  "image": "https://aibernard.github.io/img/covers/sunrise.svg",
+  "datePublished": "2026-11-15T09:49:11.000Z",
+  "dateModified": "2026-12-02T02:47:12.000Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "AIBernard",
+      "url": "https://github.com/aibernard"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon.svg"><link rel="canonical" href="https://aibernard.github.io/posts/android-bootloader/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="stylesheet" href="/css/index.css?v=5.6.0"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.3.1/css/all.min.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.14/dist/fancybox/fancybox.min.css" media="print" onload="this.media='all'"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        const data = { value }
+
+        if (ttl != null) {
+          data.expiry = Date.now() + ttl * 86400000
+        }
+
+        localStorage.setItem(key, JSON.stringify(data))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return
+
+        try {
+          const data = JSON.parse(itemStr)
+
+          if (data.expiry && Date.now() > data.expiry) {
+            localStorage.removeItem(key)
+            return
+          }
+
+          return data.value
+        } catch {
+          localStorage.removeItem(key)
+        }
+      }
+    }
+
+    const scriptCache = new Map()
+    const cssCache = new Map()
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => {
+        if (scriptCache.has(url)) {
+          return scriptCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const script = document.createElement('script')
+
+          script.src = url
+          script.async = true
+
+          for (const key in attr) {
+            script.setAttribute(key, attr[key])
+          }
+
+          script.onload = resolve
+          script.onerror = reject
+
+          document.head.appendChild(script)
+        })
+
+        scriptCache.set(url, promise)
+
+        return promise
+      },
+      getCSS: (url, id) => {
+        if (cssCache.has(url)) {
+          return cssCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const link = document.createElement('link')
+
+          link.rel = 'stylesheet'
+          link.href = url
+
+          if (id) {
+            link.id = id
+          }
+
+          link.onload = resolve
+          link.onerror = reject
+
+          document.head.appendChild(link)
+        })
+
+        cssCache.set(url, promise)
+
+        return promise
+      },
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!false && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const metaThemeColor = document.querySelector('meta[name="theme-color"]')
+      const activateDarkMode = () => {
+        document.documentElement.dataset.theme = 'dark'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.dataset.theme = 'light'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const start = 18
+              const end = 6
+              const isNight =
+                start < end
+                    ? hour < start || hour >= end
+                    : hour >= start || hour < end
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', e => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.json","preload":true,"top_n_per_article":2,"unescape":false,"pagination":{"enable":true,"hitsPerPage":6},"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":500,"highlightFullpage":false,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'fancybox',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.13.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: true,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'Android启动专题：Bootloader',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link rel="stylesheet" href="/css/custom.css"><link rel="stylesheet" href="/css/photography.css"><meta name="generator" content="Hexo 7.3.0"></head><body><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/cover-fallback.svg'" alt="avatar"/ loading='lazy'></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">9</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">28</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">6</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-archive"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/photography/"><i class="fa-fw fas fa-camera"></i><span> 摄影</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="not-top-img fixed" id="page-header"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">AIBernard</span></a><a class="nav-page-title" href="/"><span class="site-name">Android启动专题：Bootloader</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-archive"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><a class="site-page" href="/photography/"><i class="fa-fw fas fa-camera"></i><span> 摄影</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav></header><main class="layout" id="content-inner"><div id="post"><div id="post-info"><h1 class="post-title">Android启动专题：Bootloader</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2026-11-15T09:49:11.000Z" title="发表于 2026-11-15 17:49:11">2026-11-15</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/Android/">Android</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">23k</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>1:18分钟</span></span></div></div></div><article class="container post-content" id="article-container"><div id="post-outdate-notice" data="{&quot;limitDay&quot;:365,&quot;messagePrev&quot;:&quot;最后更新于 &quot;,&quot;messageNext&quot;:&quot; 天前，文中的信息可能已经发生变化。&quot;,&quot;postUpdate&quot;:&quot;2026-12-02 10:47:12&quot;}" hidden></div><link rel="stylesheet" href="/css/android-bootloader.css">
+
+<p>手机启动时，Android 应用还没有进程可运行，连 Linux 也尚未开始执行。按下电源键之后，硬件先让 CPU 能取到第一条指令。随后，每级固件只准备下一段代码所需的环境，直到最后一级把 Linux 内核、设备树和启动参数放好。</p>
+<p><strong>每一次启动交接都像调用一个有前置条件的入口。</strong> 第一级的入口由 SoC 硬件规定，后续入口由映像格式或启动协议规定。读每一个阶段时，可以问<strong>谁在执行、它能用哪块内存、它把什么交给下一阶段</strong>。</p>
+<p>本文以 <strong>ARM64 Android 设备的冷启动、正常进入系统</strong>为主线。SoC 指把 CPU、控制器等组件集成在一起的片上系统。表中的阶段按职责划分，厂商可以合并职责、增加固件或并行完成部分硬件准备。NXP i.MX 和 U-Boot 用来说明其中两种实现。热重启与休眠恢复有自己的路径，可能利用平台保留下来的状态。</p>
+<span id="more"></span>
+
+<h2 id="启动全景"><a href="#启动全景" class="headerlink" title="启动全景"></a>启动全景</h2><p>下方按时间排列九个关口。先沿着时间轴走一遍，再去正文查每一关的细节。</p>
+<section class="boot-lab" data-boot-timeline aria-label="启动时间轴">
+  <ol class="boot-timeline">
+    <li data-label="电源"><strong>电源轨稳定</strong><p>PMIC 和电源控制逻辑提供最早启动所需的电压。应用 CPU 还没有开始执行固件。</p><a href="#boot-power">供电细节</a></li>
+    <li data-label="时钟与复位"><strong>CPU 退出复位</strong><p>可用的初始时钟送到相关模块，复位逻辑允许启动核从约定的入口取指。</p><a href="#boot-reset">时钟与复位细节</a></li>
+    <li data-label="BootROM"><strong>片上固件开始运行</strong><p>CPU 从 ROM 取指，先使用寄存器和可用的片上 RAM，外部 DRAM 还没准备好。</p><a href="#boot-rom">第一条指令与临时空间</a></li>
+    <li data-label="早期映像"><strong>定位、读取和交接早期固件</strong><p>BootROM 建立最小读盘能力，按平台策略解析和认证早期映像，再进入能初始化外部内存的路径。</p><a href="#boot-stage">启动介质与映像头</a></li>
+    <li data-label="DRAM"><strong>外部内存开始可读写</strong><p>DDR 控制器、PHY 和 DRAM 按板级参数初始化并训练。完整固件有了可以装入的大空间。</p><a href="#boot-dram">DDR 初始化细节</a></li>
+    <li data-label="完整固件"><strong>后期 Bootloader 接手</strong><p>必要的安全运行时和板级设备陆续就绪。后期 Bootloader 可以访问分区、分配缓冲区。</p><a href="#boot-firmware">固件分工与重定位</a></li>
+    <li data-label="Android 映像"><strong>选模式、选槽位并准备 Android 映像</strong><p>固件按设备策略决定启动路径，用 AVB 检查选定映像，再组装内核、ramdisk、设备树和参数。</p><a href="#boot-android">A/B、AVB 与分区</a></li>
+    <li data-label="内核交接"><strong>满足 ARM64 启动协议，进入内核</strong><p>Bootloader 停止会干扰内存的设备访问，设置寄存器与 CPU 状态，跳转到 Linux 映像入口。</p><a href="#boot-handoff">ARM64 交接约定</a></li>
+    <li data-label="Linux 接手"><strong>Linux 初始化并启动用户空间</strong><p>内核入口汇编搭建 Linux 自己的环境，进入 start_kernel()，其后才运行 Android 的 init 与系统服务。</p><a href="#boot-linux">进入 Android 用户空间</a></li>
+  </ol>
+</section>
+
+<p>这张图把九个关口归并成四段。硬件先让 CPU 能取指，早期固件再让外部内存可用，后期固件准备 Android 映像，最后由内核接手。</p>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart TD
+  A[&quot;硬件准备 · ① 供电、② 时钟与复位&quot;]
+  A --&gt; B[&quot;早期固件 · ③ ROM 取指、④ 读取早期映像、⑤ DRAM 可用&quot;]
+  B --&gt; C[&quot;后期固件 · ⑥ 完整启动固件、⑦ Android 映像准备&quot;]
+  C --&gt; D[&quot;控制权交接 · ⑧ 跳到内核入口、⑨ Linux 与用户空间&quot;]
+  </pre></div>
+
+<p><a id="boot-power"></a></p>
+<h2 id="1-供电先满足最小启动条件"><a href="#1-供电先满足最小启动条件" class="headerlink" title="1. 供电先满足最小启动条件"></a>1. 供电先满足最小启动条件</h2><p>电源键通常由 PMIC 或常供电逻辑感知。PMIC（电源管理芯片）将电池或外部输入转换成多路电压。SoC 内的 <strong>PMU</strong> 等电源管理单元通常参与打开电源域、隔离未上电模块以及后续的电源管理。有些平台会把部分控制交给独立的管理控制器或固件。</p>
+<p><strong>电源轨</strong>是提供某种电压的物理供电网络。<strong>电源域</strong>是一组能按设计统一控制电源状态的逻辑。CPU 核心、片上 SRAM、DDR PHY、外设和常供电逻辑的依赖不同，板级时序规定哪些条件必须先成立。某些域此时还可以保持关闭，等后续固件需要它再开启。</p>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart LR
+  Key[&quot;电源事件&quot;] --&gt; Seq[&quot;PMIC 与电源时序&quot;]
+  Seq --&gt; Aon[&quot;常供电 &#x2F; 管理逻辑&quot;]
+  Seq --&gt; Rails[&quot;启动所需电源轨稳定&quot;]
+  Aon --&gt; Gate[&quot;复位控制逻辑&quot;]
+  Rails --&gt; Gate
+  Clock[&quot;有效的初始时钟&quot;] --&gt; Gate
+  Gate --&gt; CPU[&quot;允许启动核退出复位&quot;]
+  </pre></div>
+
+<p><strong>交接给下一关</strong>是符合 SoC 规定的电气条件。硬件可以同时准备参考时钟。电压稳定之后，CPU 仍需时钟和复位条件才能开始执行。</p>
+<p><a id="boot-reset"></a></p>
+<h2 id="2-有时钟并释放复位后，CPU-才能取指"><a href="#2-有时钟并释放复位后，CPU-才能取指" class="headerlink" title="2. 有时钟并释放复位后，CPU 才能取指"></a>2. 有时钟并释放复位后，CPU 才能取指</h2><p>晶振、片内振荡器或外部时钟输入可以提供参考频率。<strong>PLL（锁相环）</strong>可以从参考时钟生成其他频率。时钟树随后借助分频器、时钟选择器（mux）和门控（gating），把需要的频率送给各个模块。mux 决定使用哪个时钟源，gating 决定某处是否收到时钟脉冲。</p>
+<p>系统可能先在可用的低速时钟上运行，再由固件配置 PLL、等它锁定并按芯片要求切换。CPU 退出复位之前应满足的是<strong>当前所需的初始时钟可用</strong>。复位使硬件处于架构和 SoC 定义的初始状态，具体寄存器的值要查对应文档。某些寄存器的复位值可能是未知或实现定义的。</p>
+<section class="boot-lab" data-boot-power aria-label="模拟 CPU 退出复位">
+  <h3>CPU 什么时候开始取指？</h3>
+  <p>改变三个条件，观察这个简化模型里启动核能否从复位入口取指。</p>
+  <div class="boot-controls" hidden>
+    <label><input type="checkbox" data-power-input="启动所需电源轨稳定" checked> 电源轨稳定</label>
+    <label><input type="checkbox" data-power-input="初始 CPU 时钟可用" checked> 初始时钟可用</label>
+    <label><input type="checkbox" data-power-input="复位控制逻辑允许释放" checked> 允许释放复位</label>
+  </div>
+  <p class="boot-result" data-boot-result role="status">三个条件均满足。启动核可以退出复位并取指。</p>
+</section>
+
+<details>
+<summary>进阶 · 自检、多核与复位顺序</summary>
+
+<ul>
+<li>SoC 可以在主 CPU 运行前让管理控制器先做工作。本文追踪的是运行 Android 的应用处理器。</li>
+<li>BIST 是硬件内建自检。它可能由硬件、固件或诊断模式触发，是否出现以及检查范围取决于芯片。</li>
+<li>常见设计会先让一个启动核推进主线，其他核可以保持复位、停在等待代码中，或由后续固件与内核按约定启动。运行时的 PSCI 可以提供 CPU 上下电服务。<a target="_blank" rel="noopener" href="https://tf-a.docs.trustedfirmware.org/en/latest/design/firmware-design.html">TF-A 固件设计</a></li>
+</ul>
+</details>
+
+<p><strong>交接给下一关</strong>是有能力按复位入口地址取指的启动核。此时最先执行什么，由芯片的复位入口和地址映射决定。</p>
+<p><a id="boot-rom"></a></p>
+<h2 id="3-第一条指令从-BootROM-取出"><a href="#3-第一条指令从-BootROM-取出" class="headerlink" title="3. 第一条指令从 BootROM 取出"></a>3. 第一条指令从 BootROM 取出</h2><p>一颗 SoC 可以把固化的启动程序映射到复位入口能访问的地址。CPU 用程序计数器（PC）指向该入口，从片上 ROM 取指。这里的关键是，<strong>取指位置和可写数据位置可以不同</strong>。指令可以一直留在 ROM，变量和栈则需要可写的空间。</p>
+<img src="/posts/android-bootloader/image-20261115192938126-1794742188057-1.png" class="" title="早期启动可访问的 ROM、片上 SRAM、CPU 寄存器和外部 DRAM" loading='lazy'>
+
+<table>
+<thead>
+<tr>
+<th>资源</th>
+<th>最早阶段怎么用</th>
+<th>什么时候接到下一棒</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>CPU 寄存器</td>
+<td>存当前执行状态和少量中间值</td>
+<td>复位后按架构约定使用</td>
+</tr>
+<tr>
+<td>片上 ROM</td>
+<td>保存掉电后仍在的第一段代码</td>
+<td>CPU 能访问复位映射时可以取指</td>
+</tr>
+<tr>
+<td>片上 SRAM &#x2F; OCRAM</td>
+<td>保存早期栈、映像头和读盘或校验缓冲区</td>
+<td>该内存域和互连可访问后使用</td>
+</tr>
+<tr>
+<td>外部 DRAM</td>
+<td>保存完整固件、内核、设备树及后续内存数据</td>
+<td>DDR 控制器、PHY 和 DRAM 就绪后使用</td>
+</tr>
+<tr>
+<td>eMMC、UFS 或其他 Flash</td>
+<td>掉电后保留启动映像和系统数据</td>
+<td>固件建立对应控制器的读取能力后分块读取</td>
+</tr>
+</tbody></table>
+<p>CPU 初始可以用少量寄存器运行入口汇编。固件随后在一块已知可用的 RAM 中建立栈指针（SP），再执行依赖栈的函数调用。早期代码使用的 SRAM 容量有限，所以会留出互不覆盖的栈、映像缓冲区和临时计算区。</p>
+<details>
+<summary>进阶 · 从入口汇编到 C 函数，需要做什么？</summary>
+
+<img src="/posts/android-bootloader/image-20261115194421750-1794743064542-3.png" class="" title="示例 SRAM 布局，包含栈、临时数据、映像缓冲与下一阶段代码" loading='lazy'>
+
+<p>以链接脚本规定的栈顶为例，入口汇编可以设置 <code>sp</code>。AArch64 普通栈向低地址生长。使用 AAPCS64 栈约定时要维持对齐，<code>__stack_top</code> 来自具体工程的链接脚本。</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><code class="hljs asm">ldr x0, =__stack_top<br>mov sp, x0<br></code></pre></td></tr></table></figure>
+
+<table>
+<thead>
+<tr>
+<th>链接段</th>
+<th>装载或初始化时关心什么</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>.text</code>、<code>.rodata</code></td>
+<td>指令与常量可以从 ROM 取用，取决于链接与映射</td>
+</tr>
+<tr>
+<td><code>.data</code></td>
+<td>有初值的可写对象，需要在其运行位置拥有正确的初值</td>
+</tr>
+<tr>
+<td><code>.bss</code></td>
+<td>在依赖这些变量前清零相应范围</td>
+</tr>
+<tr>
+<td>栈与临时区</td>
+<td>划出范围，避免与被读取的下一阶段固件覆盖</td>
+</tr>
+</tbody></table>
+<p>在一段由 ROM 执行的固件中，<code>.data</code> 的初值可能存于 ROM，运行时需复制到 SRAM。若装载器已把带初值的数据放进运行位置，就不必重复复制。异常向量、看门狗、缓存策略以及是否允许某些 C 全局变量，也取决于该阶段的实现。片上 SRAM 并非唯一可能的临时资源，某些体系可以配置 Cache-as-RAM。</p>
+</details>
+
+<p><strong>交接给下一关</strong>是能执行早期操作、能保存少量数据的固件环境。BootROM 现在能尝试读取比自己更适合具体板子的启动映像。</p>
+<p><a id="boot-stage"></a></p>
+<h2 id="4-BootROM-怎样找到下一段固件"><a href="#4-BootROM-怎样找到下一段固件" class="headerlink" title="4. BootROM 怎样找到下一段固件"></a>4. BootROM 怎样找到下一段固件</h2><p>把这一步当成最小版的加载器。BootROM 按芯片设计读取启动配置，来源可能是采样引脚、熔丝或其他硬件状态。它启用所需的时钟、引脚和控制器，从有限的介质与位置中找映像。eMMC 的硬件 Boot Area 与用户区里由分区表命名的 Android <code>boot</code> 分区位于不同抽象层。ROM 所读的位置由 SoC 和板级配置决定。</p>
+<p>ROM 通常先读一段小数据，识别映像头、尺寸、装载位置或入口。映像头有点像包清单。它告诉加载器怎样解释后续字节，是否认可这些字节还要由平台的校验或信任策略决定。安全启动产品通常从硬件保护的可信材料出发，在执行下一阶段前认证它。找不到映像或认证失败时，后续行为由产品策略规定，可以尝试其他介质、进入厂商维护路径或停止。</p>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart TD
+  A[&quot;读取硬件启动配置&quot;] --&gt; B[&quot;初始化一个受支持的读取路径&quot;]
+  B --&gt; C[&quot;读取并解析映像头&quot;]
+  C --&gt; D[&quot;按平台规则装载早期映像&quot;]
+  D --&gt; E{&quot;映像满足启动与信任策略？&quot;}
+  E --&gt;|是| F[&quot;跳转到下一阶段&quot;]
+  E --&gt;|否| G[&quot;备用介质 &#x2F; 维护路径 &#x2F; 停止&quot;]
+  F --&gt; H[&quot;下一阶段初始化 DRAM 或继续更晚的固件&quot;]
+  </pre></div>
+
+<p>如果完整 Bootloader 超过早期内存容量，可以先装入一段小固件。U-Boot 把这类可选阶段称为 xPL，例如 SPL。SPL 常承担 DRAM 初始化与加载更大程序的工作。某些平台还会先用 TPL 或 VPL，是否使用以及先后取决于构建与平台。<a target="_blank" rel="noopener" href="https://docs.u-boot.org/en/stable/develop/spl.html">U-Boot xPL 文档</a></p>
+<details>
+<summary>进阶 · NXP i.MX6 的另一条路径</summary>
+
+<p>NXP AN4581 的 HABv4 示例使用了采用 32 位 Arm 核的 i.MX6 一代芯片。借这个案例可以看到，BootROM 也能承担板级 DDR 配置。它从介质读取初始映像数据到 OCRAM，再根据映像中的信息定位后续内容。文档中的初次读取有 1、2 或 4 KiB 的例子，具体取决于介质和启动方式。</p>
+<img src="/posts/android-bootloader/image-20261115195047623-1794743449917-5.png" class="" title="NXP i.MX HABv4 映像头的逻辑组成，包含 IVT、DCD、Boot Data 与 CSF" loading='lazy'>
+
+<table>
+<thead>
+<tr>
+<th>结构</th>
+<th>此路径中的用途</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>IVT（Image Vector Table）</td>
+<td>提供入口及其他映像结构的位置线索</td>
+</tr>
+<tr>
+<td>DCD（Device Configuration Data）</td>
+<td>ROM 解释的设备配置命令表，可用于配置 SDRAM 相关寄存器</td>
+</tr>
+<tr>
+<td>Boot Data</td>
+<td>记录映像装载所需的地址及长度等信息</td>
+</tr>
+<tr>
+<td>CSF（Command Sequence File）</td>
+<td>为 HAB 的认证流程描述相关材料和操作</td>
+</tr>
+</tbody></table>
+<p>这是特定 i.MX HABv4 流程。图中“装入后再认证、通过后才能执行”的顺序应结合文档中的启动模式和安全配置阅读。<a target="_blank" rel="noopener" href="https://community.nxp.com/pwmxy87654/attachments/pwmxy87654/imx-processors/225997/1/AN4581.pdf">NXP AN4581，第 6 节与启动流程图</a></p>
+</details>
+
+<p><strong>交接给下一关</strong>是一条能执行 DDR 初始化的路径。在 SPL 型板子上，启动核此时跑的是 SRAM 中的小固件。在上述 NXP 的配置表路径中，执行者仍可以是 BootROM。</p>
+<p><a id="boot-dram"></a></p>
+<h2 id="5-DDR-初始化把外部-DRAM-变成可用内存"><a href="#5-DDR-初始化把外部-DRAM-变成可用内存" class="headerlink" title="5. DDR 初始化把外部 DRAM 变成可用内存"></a>5. DDR 初始化把外部 DRAM 变成可用内存</h2><p>外部 DRAM 是后续的大容量运行内存，手机常用低功耗的 LPDDR。内存接了电源，还需要 SoC 和内存芯片能按约定交换信号。<strong>DDR 控制器</strong>决定发什么读写命令，<strong>DDR PHY</strong>负责把控制器的数据和时钟转换成能通过线路收发的电气信号，<strong>DRAM 芯片</strong>保存数据。早期代码按板型与内存配置设置频率、时序和地址映射，再做该平台所需的初始化与训练。</p>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart TD
+  B[&quot;BootROM 找到早期映像&quot;]
+  B --&gt; S[&quot;示例一 · 进入 SRAM 中的 SPL&quot;]
+  B --&gt; C[&quot;示例二 · 由 i.MX BootROM 解释 DCD&quot;]
+  S --&gt; D[&quot;配置 DDR 控制器、PHY 和内存&quot;]
+  C --&gt; D
+  D --&gt; E[&quot;按板级要求训练并验证可用范围&quot;]
+  E --&gt; F[&quot;后期映像可以装入 DRAM&quot;]
+  </pre></div>
+
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>解决的问题</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>准备 DDR 电源、参考时钟和复位条件</td>
+<td>控制器、PHY 和颗粒都能开始初始化</td>
+</tr>
+<tr>
+<td>配置控制器、PHY 与 DRAM</td>
+<td>让各方知道拓扑、时序和传输方式</td>
+</tr>
+<tr>
+<td>训练与验证</td>
+<td>校准读写采样窗口，确认可稳定访问相应范围</td>
+</tr>
+<tr>
+<td>确定可用范围与平台保留区</td>
+<td>后续映像有可用的装载区，安全固件等资源保留自己的内存</td>
+</tr>
+</tbody></table>
+<p>具体训练步骤随 DDR 代际、板级走线和厂商实现变化。平台如果启用 ECC，可能还需要初始化相关内存或 ECC 状态。训练失败时，早期固件还可能在 SRAM 中运行，但通常不能依赖外部 DRAM 继续执行正常启动路径。</p>
+<section class="boot-lab" data-boot-memory aria-label="内存生命周期">
+  <h3>切换阶段，观察代码和数据放在哪儿</h3>
+  <label class="boot-memory-picker" hidden>观察时刻
+    <select aria-controls="boot-memory-map" data-memory-phase>
+      <option value="rom">BootROM 取指</option>
+      <option value="early">早期固件在 SRAM 中执行</option>
+      <option value="dram">DRAM 初始化通过</option>
+      <option value="kernel">跳到 Linux 入口</option>
+    </select>
+  </label>
+  <dl class="boot-memory-map" id="boot-memory-map">
+    <div><dt>片上 ROM</dt><dd data-memory-region="rom">保存并提供 BootROM 指令</dd></div>
+    <div><dt>片上 SRAM</dt><dd data-memory-region="sram">早期栈、映像头与临时缓冲区</dd></div>
+    <div><dt>外部 DRAM</dt><dd data-memory-region="dram">尚不能作为运行内存</dd></div>
+    <div><dt>非易失存储</dt><dd data-memory-region="storage">保存早期固件与 Android 映像</dd></div>
+  </dl>
+  <p class="boot-result" data-boot-result role="status">此刻 CPU 从 ROM 取指，使用已可访问的片上 RAM 存储工作数据。</p>
+</section>
+
+<p><strong>交接给下一关</strong>是确认可用的 DRAM 和继续加载的能力。有了这个前置条件，更大的固件可以进入 DRAM。早期 SRAM 可以继续作为某些阶段的固定工作区，也可能按平台约定交给其他用途。</p>
+<p><a id="boot-firmware"></a></p>
+<h2 id="6-完整-Bootloader-与安全固件接手"><a href="#6-完整-Bootloader-与安全固件接手" class="headerlink" title="6. 完整 Bootloader 与安全固件接手"></a>6. 完整 Bootloader 与安全固件接手</h2><p>早期固件根据平台的镜像格式装入下一阶段。它可以把完整 Bootloader 放进 DRAM，同时准备平台要求的安全运行时。有些设计中，安全固件在普通世界 Bootloader 之前启动，并在 Linux 运行期间继续提供服务。</p>
+<p>以下是两个并排的实现视角。<strong>沿每一列单独读</strong>，对应关系靠职责理解。</p>
+<table>
+<thead>
+<tr>
+<th>职责</th>
+<th>U-Boot 体系举例</th>
+<th>TF-A 参考启动流程举例</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>更早期的机器准备</td>
+<td>ROM 后按需执行 TPL &#x2F; SPL 等小固件</td>
+<td>BL1 准备较早执行环境，加载 BL2</td>
+</tr>
+<tr>
+<td>载入后期映像</td>
+<td>SPL 可加载 U-Boot Proper，也可加载其他映像</td>
+<td>BL2 装入后续映像，具体路径随平台配置</td>
+</tr>
+<tr>
+<td>建立安全运行时</td>
+<td>平台可能整合 TF-A、OP-TEE 或厂商固件</td>
+<td>在 AArch64 上，BL31 是 EL3 运行时。BL32 可承载可信 OS</td>
+</tr>
+<tr>
+<td>普通世界启动固件</td>
+<td>U-Boot Proper 可处理设备、分区和 OS 启动</td>
+<td>BL33 指普通世界固件，例如 U-Boot 或 UEFI</td>
+</tr>
+</tbody></table>
+<p>手机的后期 Bootloader 常由厂商实现。用 U-Boot 源码学习通用职责时，可以看 <code>board_init_f()</code> 怎样准备进入 DRAM 所需的状态，再看 <code>board_init_r()</code> 怎样利用已具备的运行环境做后期初始化。在 U-Boot 的常见布局中，完整 U-Boot 会按平台规则重定位，为自身代码、栈、堆与载入的其他映像划出空间。重定位涉及新的执行地址及相应的地址修正，具体搬移、清零 BSS 和配置栈的时机要按架构和构建追踪。<a target="_blank" rel="noopener" href="https://docs.u-boot.org/en/stable/develop/init.html">U-Boot 板级初始化</a> · <a target="_blank" rel="noopener" href="https://tf-a.docs.trustedfirmware.org/en/latest/design/firmware-design.html">TF-A 固件设计</a></p>
+<details>
+<summary>进阶 · 从 Flash 到 DRAM，有哪几种“地址”？</summary>
+
+<table>
+<thead>
+<tr>
+<th>名字</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>介质位置，例如 LBA 或分区内偏移</td>
+<td>告诉存储控制器去哪里读字节</td>
+</tr>
+<tr>
+<td>装载物理地址</td>
+<td>告诉固件把读来的字节写到哪块 RAM</td>
+</tr>
+<tr>
+<td>入口地址</td>
+<td>告诉 CPU 从哪里开始取这段程序的指令</td>
+</tr>
+</tbody></table>
+<p>外设寄存器的 MMIO 地址用于控制硬件。早期代码通过 MMIO 控制存储设备，把读出的数据写进 DRAM。一个 eMMC 分区的磁盘偏移不能直接当作装载或执行地址。</p>
+<img src="/posts/android-bootloader/image-20261115234502747-1794757506118-7.png" class="" title="示意 DRAM 布局，完整 Bootloader、安全保留区、ramdisk、DTB 与内核映像各占独立区域" loading='lazy'>
+
+<p>固件还要考虑解压临时区、已保留的安全内存、DTB 和 ramdisk 的占用范围。ARM64 内核的摆放以映像头和启动协议为准。</p>
+</details>
+
+<p><strong>交接给下一关</strong>的是可以读分区、处理较大映像并做启动决策的环境。现在才进入 Android 特有的一段。</p>
+<p><a id="boot-android"></a></p>
+<h2 id="7-Android-的启动决策与映像组装"><a href="#7-Android-的启动决策与映像组装" class="headerlink" title="7. Android 的启动决策与映像组装"></a>7. Android 的启动决策与映像组装</h2><p>这一关要回答三个不同的问题。<strong>启动模式</strong>决定进正常系统、recovery 或设备支持的维护路径。<strong>槽位</strong>决定使用 A&#x2F;B 中哪一组启动映像。<strong>AVB</strong>决定候选映像能否按设备信任策略使用。不同厂商可能交错安排这些操作，例如在选择候选槽位时，同时确认它的验证状态。</p>
+<h3 id="启动模式和-A-B-槽位"><a href="#启动模式和-A-B-槽位" class="headerlink" title="启动模式和 A&#x2F;B 槽位"></a>启动模式和 A&#x2F;B 槽位</h3><p>设备可能结合按键、上次重启请求、启动控制元数据、系统更新状态等输入决定模式。Recovery 的目的是运行恢复环境，映像布局随设备变化。Bootloader Fastboot 运行在固件侧。<code>fastbootd</code> 运行在用户空间，通常由 recovery 进入。<a target="_blank" rel="noopener" href="https://source.android.com/docs/core/architecture/bootloader">AOSP Bootloader 概述</a> · <a target="_blank" rel="noopener" href="https://source.android.com/docs/core/architecture/bootloader/fastbootd">AOSP fastbootd</a></p>
+<p>在支持 A&#x2F;B 的设备上，更新可以先准备待尝试的 B 槽，同时保留一个已知可启动的 A 槽。启动控制记录可以包含槽位是否可启动、是否成功、剩余尝试次数等。Bootloader 在试启动前更新对应计数。真正完成启动后，Android 用户空间通过 Boot Control HAL 标记该槽位成功。尝试次数耗尽时，固件可选择仍可启动的另一槽。设备采用 Virtual A&#x2F;B 时，系统分区更新还可能借助快照，不能据此推断所有分区都完整复制一份。<a target="_blank" rel="noopener" href="https://source.android.com/docs/core/ota/ab/ab_implement">AOSP A&#x2F;B 实现</a> · <a target="_blank" rel="noopener" href="https://source.android.com/docs/core/ota/virtual_ab">AOSP Virtual A&#x2F;B</a></p>
+<section class="boot-lab" data-boot-slots aria-label="A/B 启动演练">
+  <h3>演练 OTA 后的首次重启</h3>
+  <p>教学场景中，A 已成功，B 更新后有两次尝试机会。点击每一次启动，也可以让 B 的验签失败，或模拟 Android 成功后上报。</p>
+  <div class="boot-slot-grid">
+    <div><strong>槽位 A</strong><span>成功过，可回退</span></div>
+    <div><strong>槽位 B</strong><span data-slot-b>待确认，剩 2 次</span></div>
+  </div>
+  <div class="boot-controls" hidden>
+    <label><input type="checkbox" data-slot-invalid> B 的 AVB 验证失败</label>
+    <button type="button" data-slot-attempt>尝试启动</button>
+    <button type="button" data-slot-success disabled>确认 B 启动成功</button>
+    <button type="button" data-slot-reset>重置演练</button>
+  </div>
+  <p class="boot-result" data-boot-result role="status">当前优先尝试 B。只有进入 Android 并上报成功后，B 才成为已成功的槽位。</p>
+</section>
+
+<p>演练把“启动失败未被上报”简化为下一次点击时再次重启。B 验证失败时禁用 B 并回退 A，也是这里选用的示例策略。实际失败路径、状态写入时机和告警由厂商约定。</p>
+<h3 id="两层信任检查怎样衔接"><a href="#两层信任检查怎样衔接" class="headerlink" title="两层信任检查怎样衔接"></a>两层信任检查怎样衔接</h3><p>早期固件认证关注的是<strong>下一段固件代码是否可信</strong>。进入后期 Bootloader 后，Android Verified Boot（AVB）继续验证选定的 Android 映像。它使用由受信任密钥签名的 <code>vbmeta</code>，依据其中的描述符查验映像或哈希树。防回滚把映像中声明的回滚索引与受保护的记录对比。有些分区的数据块在后续读取时由内核的 dm-verity 检查。启动链上的阶段因此各自承担了验证工作。<a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/external/avb/+/master/README.md">AVB 2.0 设计与设备集成</a></p>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart LR
+  Root[&quot;硬件保护的信任起点&quot;] --&gt; First[&quot;认证早期固件&quot;]
+  First --&gt; Loader[&quot;后期 Bootloader 获得控制权&quot;]
+  Loader --&gt; Vbmeta[&quot;检查候选槽位的 vbmeta、密钥与回滚索引&quot;]
+  Vbmeta --&gt; Boot[&quot;检查启动映像及相关元数据&quot;]
+  Vbmeta --&gt; Later[&quot;提供后续分区完整性验证的信息&quot;]
+  Boot --&gt; Kernel[&quot;满足策略的内核与启动数据&quot;]
+  Later --&gt; Read[&quot;内核按配置验证后续数据块&quot;]
+  </pre></div>
+
+<h3 id="把映像拆成内核入口需要的东西"><a href="#把映像拆成内核入口需要的东西" class="headerlink" title="把映像拆成内核入口需要的东西"></a>把映像拆成内核入口需要的东西</h3><p>Android Bootloader 按<strong>设备实际使用的启动映像头版本</strong>解析容器，再按构建约定选择、读取或组合下面的内容。像解析应用包一样，先确认格式版本，再用字段找到相应部分。表中的 GKI 指 Android 的通用内核映像（Generic Kernel Image）。<a target="_blank" rel="noopener" href="https://source.android.com/docs/core/architecture/bootloader/boot-image-header">AOSP 启动映像头</a> · <a target="_blank" rel="noopener" href="https://source.android.com/docs/core/architecture/partitions/generic-boot">AOSP 通用启动分区</a></p>
+<table>
+<thead>
+<tr>
+<th>名字</th>
+<th>在此阶段的角色</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>boot</code></td>
+<td>承载内核。部分旧布局也将通用 ramdisk 放在这里</td>
+</tr>
+<tr>
+<td><code>init_boot</code></td>
+<td>采用这一布局时承载通用 ramdisk，例如以 Android 13 首发的 GKI 设备</td>
+</tr>
+<tr>
+<td><code>vendor_boot</code></td>
+<td>相应 GKI 设备用来提供厂商 ramdisk、DTB 和其他厂商启动数据。新版本可含多段 ramdisk 及选择信息</td>
+</tr>
+<tr>
+<td><code>dtbo</code></td>
+<td>部分设备用来给基准设备树叠加板型差异。常见结果是生成一份最终传给内核的 DTB</td>
+</tr>
+<tr>
+<td><code>recovery</code></td>
+<td>有的设备独立存放恢复映像，有的把恢复所需内容放在相应 ramdisk 中</td>
+</tr>
+<tr>
+<td><code>vbmeta</code></td>
+<td>AVB 的签名元数据和验证描述符，可链到其他 vbmeta</td>
+</tr>
+<tr>
+<td><code>system</code>、<code>vendor</code>、<code>userdata</code></td>
+<td>留在存储上，由后续内核和用户空间按设备配置挂载或访问</td>
+</tr>
+</tbody></table>
+<p><strong>内核 Image</strong>是一段将要执行的程序。<strong>DTB</strong>（编译后的设备树）描述板上硬件和启动信息。<strong>ramdisk &#x2F; initramfs</strong> 提供最初运行的软件与文件，Android 的第一阶段 <code>init</code> 可由此开始。Bootloader 可以用设备树 <code>/chosen</code> 提供内核命令行和 ramdisk 位置。支持 Bootconfig 的 Android 构建还可以用它传递相应参数。<a target="_blank" rel="noopener" href="https://docs.kernel.org/devicetree/usage-model.html">Linux 设备树用法</a> · <a target="_blank" rel="noopener" href="https://source.android.com/docs/core/architecture/partitions/vendor-boot-partitions">AOSP Vendor Boot</a> · <a target="_blank" rel="noopener" href="https://source.android.com/docs/core/architecture/bootloader/implementing-bootconfig">AOSP Bootconfig</a></p>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart LR
+  A[&quot;选定槽位的 boot&quot;] --&gt; I[&quot;内核 Image&quot;]
+  B[&quot;boot 或 init_boot&quot;] --&gt; R[&quot;通用 ramdisk&quot;]
+  C[&quot;vendor_boot&quot;] --&gt; R
+  C --&gt; T[&quot;基准 DTB&quot;]
+  D[&quot;设备支持时的 dtbo&quot;] --&gt; T
+  E[&quot;槽位、启动原因等参数&quot;] --&gt; H[&quot;cmdline &#x2F; Bootconfig&quot;]
+  I --&gt; M[&quot;DRAM 中的交接数据&quot;]
+  R --&gt; M
+  T --&gt; M
+  H --&gt; M
+  </pre></div>
+
+<p><strong>交接给下一关</strong>的是已经按设备布局找出并放好的映像及参数。固件还要让这些内容在内核开始执行时处于可访问、未被覆盖的一致状态。</p>
+<p><a id="boot-handoff"></a></p>
+<h2 id="8-最后一次交接：跳转到-ARM64-Linux-入口"><a href="#8-最后一次交接：跳转到-ARM64-Linux-入口" class="headerlink" title="8. 最后一次交接：跳转到 ARM64 Linux 入口"></a>8. 最后一次交接：跳转到 ARM64 Linux 入口</h2><p>把内核装进内存，与把控制权交给内核，是先后两件事。进入前，Bootloader 要对照 Linux AArch64 启动协议准备以下条件。表里的 EL1、EL2 是处理器异常级别，MMU 负责地址转换，DMA 让设备直接读写内存。这里采用直接进入内核 Image 的路径，UEFI 可经 EFI stub 汇入内核的早期入口。</p>
+<table>
+<thead>
+<tr>
+<th>要交接的条件</th>
+<th>直接入口的关键约定</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>内核和 DRAM</td>
+<td>初始化内核要用的 RAM。按 Image 头的 <code>text_offset</code>、<code>image_size</code> 等要求安放内核；使用压缩的 <code>Image.gz</code> 等映像时，由 Bootloader 路径提供解压</td>
+</tr>
+<tr>
+<td>DTB 与启动寄存器</td>
+<td>DTB 在可访问的系统 RAM，按协议对齐与限制大小。<code>x0</code> 指向其物理地址，<code>x1–x3</code> 为零</td>
+</tr>
+<tr>
+<td>ramdisk 与保留区</td>
+<td>如传入 ramdisk，使其位置和相关内存范围满足协议。设备树标记需要保留的内存，避免被 Linux 当成通用可分配内存</td>
+</tr>
+<tr>
+<td>CPU 状态</td>
+<td>主核处于非安全态 EL2 或 EL1，屏蔽中断，MMU 关闭。定时器、系统寄存器与一致性状态按架构条件准备</td>
+</tr>
+<tr>
+<td>缓存与外围设备</td>
+<td>内核映像所在范围清理到一致点，指令缓存不能留有该范围的陈旧内容。停止可能继续向内存写入的 DMA 设备</td>
+</tr>
+</tbody></table>
+<p>因此，交接时 <code>x0</code> 就像调用入口时传入的第一个参数。区别在于这个参数是一处<strong>物理内存地址</strong>，Bootloader 和内核共享的是事先约定的数据布局与寄存器状态。<a target="_blank" rel="noopener" href="https://docs.kernel.org/arch/arm64/booting.html">Linux AArch64 启动协议</a></p>
+<div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    sequenceDiagram
+  participant B as Bootloader
+  participant M as 系统 RAM
+  participant K as 内核入口
+  B-&gt;&gt;M: 放置 Image、最终 DTB、必要的 ramdisk
+  B-&gt;&gt;B: 准备寄存器和 CPU 状态，清理缓存、停 DMA
+  B-&gt;&gt;K: 跳转到 Image 入口，x0 传 DTB 物理地址
+  K-&gt;&gt;M: 读取启动数据并建立 Linux 早期环境
+  </pre></div>
+
+<section class="boot-lab" data-boot-handoff aria-label="内核交接校验">
+  <h3>模拟四种内核交接故障</h3>
+  <p>取消一项，观察它会给内核入口造成什么问题。</p>
+  <div class="boot-controls" hidden>
+    <label><input type="checkbox" data-handoff-check="dtb" checked> x0 指向有效的 DTB</label>
+    <label><input type="checkbox" data-handoff-check="region" checked> 各映像区域互不覆盖</label>
+    <label><input type="checkbox" data-handoff-check="mmu" checked> MMU 已关闭</label>
+    <label><input type="checkbox" data-handoff-check="dma" checked> 干扰内存的 DMA 已停止</label>
+  </div>
+  <p class="boot-result" data-boot-result role="status">本演练列出的四项均满足。实际交接还要核对上表其余条件。</p>
+</section>
+
+<p><strong>交接给下一关</strong>的是正在执行 Linux 入口指令的主核。平台上驻留的安全固件可能仍提供运行时服务。</p>
+<p><a id="boot-linux"></a></p>
+<h2 id="9-接棒之后：Linux-和-Android-分别做什么"><a href="#9-接棒之后：Linux-和-Android-分别做什么" class="headerlink" title="9. 接棒之后：Linux 和 Android 分别做什么"></a>9. 接棒之后：Linux 和 Android 分别做什么</h2><div class="mermaid-wrap"><pre class="mermaid-src" data-config="{}" hidden>
+    flowchart LR
+  A[&quot;Bootloader 跳入 Image&quot;] --&gt; B[&quot;head.S 处理早期入口&quot;]
+  B --&gt; C[&quot;建立早期页表和内核执行环境&quot;]
+  C --&gt; D[&quot;start_kernel()&quot;]
+  D --&gt; E[&quot;初始化内核子系统&quot;]
+  E --&gt; F[&quot;运行 Android 的 &#x2F;init&quot;]
+  F --&gt; G[&quot;启动服务和 Android Framework&quot;]
+  </pre></div>
+
+<p>内核入口汇编保存启动参数，并逐步建立自己的页表与运行环境，然后进入 C 入口 <code>start_kernel()</code>。内核初始化达到运行用户空间的条件后，Android 第一阶段 <code>init</code> 会按设备配置准备挂载所需的分区，再走到后续的 <code>init</code> 和系统服务。应用开发者熟悉的进程、日志与 Framework，此时才逐步出现。可以沿同系列的 <code>Android启动专题：start_kernel.md</code> 继续跟 <code>head.S</code> 与 <code>start_kernel()</code>。<a target="_blank" rel="noopener" href="https://android.googlesource.com/platform/system/core/+/main/init/README.md">AOSP init 源码说明</a></p>
+<h3 id="用最后一个可靠的观察定位问题"><a href="#用最后一个可靠的观察定位问题" class="headerlink" title="用最后一个可靠的观察定位问题"></a>用最后一个可靠的观察定位问题</h3><table>
+<thead>
+<tr>
+<th>你观察到的事</th>
+<th>优先核对的交接</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>完全无早期日志</td>
+<td>电源、初始时钟、复位和启动入口。串口可能尚未配置，单凭沉默无法定位</td>
+</tr>
+<tr>
+<td>看到早期固件日志，停在 DDR 初始化</td>
+<td>早期固件已执行，优先核对板型、内存参数、供电和训练结果</td>
+</tr>
+<tr>
+<td>看到 Bootloader 菜单或 AVB 错误</td>
+<td>已进入某条后期固件路径，检查启动模式、槽位、映像头或验证状态</td>
+</tr>
+<tr>
+<td>固件说已跳转，仍没有内核日志</td>
+<td>检查 ARM64 入口条件、映像位置、DTB、缓存或控制台设置</td>
+</tr>
+<tr>
+<td>已有 kernel panic 或 first-stage init 日志</td>
+<td>内核已获得控制权，故障范围转到内核或第一阶段用户空间</td>
+</tr>
+</tbody></table>
+<details>
+<summary>自测 · DDR 训练失败时，BootROM 为什么仍可能打印日志？</summary>
+
+<p>ROM 可以提供指令，早期 SRAM 可以放栈与临时数据。只要对应控制器和串口已经准备好，早期固件就可以输出日志。完整映像是否能进入 DRAM，是下一关的条件。</p>
+</details>
+
+<details>
+<summary>自测 · 看到 B 槽的内核开始打印，能判断这次 OTA 已经成功吗？</summary>
+
+<p>日志说明控制权已交给那个内核。槽位成功还需要系统达到设备要求的启动条件，并由用户空间把成功状态写回启动控制记录。</p>
+</details>
+
+<script src="/js/android-bootloader.js" defer></script>
+</article><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/Android/">Android</a><a class="post-meta__tags" href="/tags/Linux/">Linux</a><a class="post-meta__tags" href="/tags/Bootloader/">Bootloader</a><a class="post-meta__tags" href="/tags/ARM64/">ARM64</a></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related" href="/posts/python-concurrency-and-deadlocks/" title="深入字节码与 OS 调度看透 Python 并发与死锁"><img class="cover" src="/img/covers/aurora.svg" onerror="onerror=null;src='/img/cover-fallback.svg'" alt="cover of previous post" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">深入字节码与 OS 调度看透 Python 并发与死锁</div></div><div class="info-2"><div class="info-item-1">一个订单服务需要依次查询库存、调用支付网关、发送短信。如果所有工作都塞进一条执行流，线程会在网络等待时停住，后面的请求只能排队。很自然地，我们会想：  能不能让程序“同时做几件事”？  这个问题的答案并不是简单地在代码里多开几个 Thread。并发一旦进入程序，就会同时带来三个新问题：  操作系统如何安排多个执行流？ 多个执行流共享数据时，如何保证结果正确？ 为了避免竞争而加锁之后，多把锁又如何避免彼此等待？  全文沿着同一个订单服务展开。先看内核怎样调度等待网络的线程，再用共享计数器复现一次丢失更新，用互斥...</div></div></div></a><a class="pagination-related" href="/posts/android-start-kernel/" title="Android启动专题：start_kernel"><img class="cover" src="/img/covers/lagoon.svg" onerror="onerror=null;src='/img/cover-fallback.svg'" alt="cover of next post" loading='lazy'><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">Android启动专题：start_kernel</div></div><div class="info-2"><div class="info-item-1">head.S 在BootLoader的任务完成后，开始进入Linux的入口：head.S，接下来以arm64内核入口代码为例，讲解AArch64主CP正常启动路径。 已就绪条件在执行内核入口时，BootLoader已经准备好内核继续启动的最低条件。  CPU：主 CPU 正在执行，并已从 Bootloader 移交给 Linux 内核映像入口。此时执行的仍是内核最早期汇编，不是普通 C 内核初始化。 DRAM：Bootloader 应已初始化内核会使用的 RAM，并把内核映像和 DTB 放入可用内存。否则内核...</div></div></div></a></nav></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/avatar.jpg" onerror="this.onerror=null;this.src='/img/cover-fallback.svg'" alt="avatar"/ loading='lazy'></div><div class="author-info-name">AIBernard</div><div class="author-info-description">记录技术、思考与生活</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">9</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">28</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">6</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/aibernard"><i class="fab fa-github"></i><span>访问 GitHub</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/aibernard" target="_blank" title="GitHub"><i class="fab fa-github" style="color: #24292f;"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">认真记录每一次探索。
+
+这个博客用于沉淀技术实践、学习笔记与生活片段。
+</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%90%AF%E5%8A%A8%E5%85%A8%E6%99%AF"><span class="toc-text">启动全景</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#1-%E4%BE%9B%E7%94%B5%E5%85%88%E6%BB%A1%E8%B6%B3%E6%9C%80%E5%B0%8F%E5%90%AF%E5%8A%A8%E6%9D%A1%E4%BB%B6"><span class="toc-text">1. 供电先满足最小启动条件</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#2-%E6%9C%89%E6%97%B6%E9%92%9F%E5%B9%B6%E9%87%8A%E6%94%BE%E5%A4%8D%E4%BD%8D%E5%90%8E%EF%BC%8CCPU-%E6%89%8D%E8%83%BD%E5%8F%96%E6%8C%87"><span class="toc-text">2. 有时钟并释放复位后，CPU 才能取指</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link"><span class="toc-text">CPU 什么时候开始取指？</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#3-%E7%AC%AC%E4%B8%80%E6%9D%A1%E6%8C%87%E4%BB%A4%E4%BB%8E-BootROM-%E5%8F%96%E5%87%BA"><span class="toc-text">3. 第一条指令从 BootROM 取出</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#4-BootROM-%E6%80%8E%E6%A0%B7%E6%89%BE%E5%88%B0%E4%B8%8B%E4%B8%80%E6%AE%B5%E5%9B%BA%E4%BB%B6"><span class="toc-text">4. BootROM 怎样找到下一段固件</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#5-DDR-%E5%88%9D%E5%A7%8B%E5%8C%96%E6%8A%8A%E5%A4%96%E9%83%A8-DRAM-%E5%8F%98%E6%88%90%E5%8F%AF%E7%94%A8%E5%86%85%E5%AD%98"><span class="toc-text">5. DDR 初始化把外部 DRAM 变成可用内存</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link"><span class="toc-text">切换阶段，观察代码和数据放在哪儿</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#6-%E5%AE%8C%E6%95%B4-Bootloader-%E4%B8%8E%E5%AE%89%E5%85%A8%E5%9B%BA%E4%BB%B6%E6%8E%A5%E6%89%8B"><span class="toc-text">6. 完整 Bootloader 与安全固件接手</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#7-Android-%E7%9A%84%E5%90%AF%E5%8A%A8%E5%86%B3%E7%AD%96%E4%B8%8E%E6%98%A0%E5%83%8F%E7%BB%84%E8%A3%85"><span class="toc-text">7. Android 的启动决策与映像组装</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%90%AF%E5%8A%A8%E6%A8%A1%E5%BC%8F%E5%92%8C-A-B-%E6%A7%BD%E4%BD%8D"><span class="toc-text">启动模式和 A&#x2F;B 槽位</span></a></li><li class="toc-item toc-level-3"><a class="toc-link"><span class="toc-text">演练 OTA 后的首次重启</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E4%B8%A4%E5%B1%82%E4%BF%A1%E4%BB%BB%E6%A3%80%E6%9F%A5%E6%80%8E%E6%A0%B7%E8%A1%94%E6%8E%A5"><span class="toc-text">两层信任检查怎样衔接</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E6%8A%8A%E6%98%A0%E5%83%8F%E6%8B%86%E6%88%90%E5%86%85%E6%A0%B8%E5%85%A5%E5%8F%A3%E9%9C%80%E8%A6%81%E7%9A%84%E4%B8%9C%E8%A5%BF"><span class="toc-text">把映像拆成内核入口需要的东西</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#8-%E6%9C%80%E5%90%8E%E4%B8%80%E6%AC%A1%E4%BA%A4%E6%8E%A5%EF%BC%9A%E8%B7%B3%E8%BD%AC%E5%88%B0-ARM64-Linux-%E5%85%A5%E5%8F%A3"><span class="toc-text">8. 最后一次交接：跳转到 ARM64 Linux 入口</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link"><span class="toc-text">模拟四种内核交接故障</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#9-%E6%8E%A5%E6%A3%92%E4%B9%8B%E5%90%8E%EF%BC%9ALinux-%E5%92%8C-Android-%E5%88%86%E5%88%AB%E5%81%9A%E4%BB%80%E4%B9%88"><span class="toc-text">9. 接棒之后：Linux 和 Android 分别做什么</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E7%94%A8%E6%9C%80%E5%90%8E%E4%B8%80%E4%B8%AA%E5%8F%AF%E9%9D%A0%E7%9A%84%E8%A7%82%E5%AF%9F%E5%AE%9A%E4%BD%8D%E9%97%AE%E9%A2%98"><span class="toc-text">用最后一个可靠的观察定位问题</span></a></li></ol></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/photography/mist-on-li-river/" title="漓江晨雾里的第一班船"><img src="/img/covers/lagoon.svg" onerror="this.onerror=null;this.src='/img/cover-fallback.svg'" alt="漓江晨雾里的第一班船"/ loading='lazy'></a><div class="content"><a class="title" href="/photography/mist-on-li-river/" title="漓江晨雾里的第一班船">漓江晨雾里的第一班船</a><time datetime="2026-12-02T00:30:00.000Z" title="发表于 2026-12-02 08:30:00">2026-12-02</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/photography/window-light-study/" title="一扇窗，三种影子"><img src="/img/covers/sunrise.svg" onerror="this.onerror=null;this.src='/img/cover-fallback.svg'" alt="一扇窗，三种影子"/ loading='lazy'></a><div class="content"><a class="title" href="/photography/window-light-study/" title="一扇窗，三种影子">一扇窗，三种影子</a><time datetime="2026-12-02T00:10:00.000Z" title="发表于 2026-12-02 08:10:00">2026-12-02</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/photography/blue-hour-grade/" title="雨后蓝调的调色笔记"><img src="/img/covers/aurora.svg" onerror="this.onerror=null;this.src='/img/cover-fallback.svg'" alt="雨后蓝调的调色笔记"/ loading='lazy'></a><div class="content"><a class="title" href="/photography/blue-hour-grade/" title="雨后蓝调的调色笔记">雨后蓝调的调色笔记</a><time datetime="2026-12-01T23:50:00.000Z" title="发表于 2026-12-02 07:50:00">2026-12-02</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/posts/android-start-kernel/" title="Android启动专题：start_kernel"><img src="/img/covers/lagoon.svg" onerror="this.onerror=null;this.src='/img/cover-fallback.svg'" alt="Android启动专题：start_kernel"/ loading='lazy'></a><div class="content"><a class="title" href="/posts/android-start-kernel/" title="Android启动专题：start_kernel">Android启动专题：start_kernel</a><time datetime="2026-11-16T14:16:08.000Z" title="发表于 2026-11-16 22:16:08">2026-11-16</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/posts/android-bootloader/" title="Android启动专题：Bootloader"><img src="/img/covers/sunrise.svg" onerror="this.onerror=null;this.src='/img/cover-fallback.svg'" alt="Android启动专题：Bootloader"/ loading='lazy'></a><div class="content"><a class="title" href="/posts/android-bootloader/" title="Android启动专题：Bootloader">Android启动专题：Bootloader</a><time datetime="2026-11-15T09:49:11.000Z" title="发表于 2026-11-15 17:49:11">2026-11-15</time></div></div></div></div></div></div></main><footer id="footer"><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2026 By AIBernard</span><span class="framework-info"><span>框架 </span><a target="_blank" rel="noopener" href="https://hexo.io">Hexo 7.3.0</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly 5.6.0</a></span></div><div class="footer_custom_text">保持好奇，持续记录。</div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js?v=5.6.0"></script><script src="/js/main.js?v=5.6.0"></script><script src="https://cdn.jsdelivr.net/npm/@fancyapps/ui@6.1.14/dist/fancybox/fancybox.umd.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><div class="js-pjax"><script>(() => {
+  const parseViewBox = viewBox => {
+    if (!viewBox) return null
+    const parts = viewBox.trim().split(/[\s,]+/).map(n => Number(n))
+    if (parts.length !== 4 || parts.some(n => Number.isNaN(n))) return null
+    return parts
+  }
+
+  const getSvgViewBox = svg => {
+    const attr = parseViewBox(svg.getAttribute('viewBox'))
+    if (attr) return attr
+
+    // Fallback: use bbox to build a viewBox
+    try {
+      const bbox = svg.getBBox()
+      if (bbox && bbox.width && bbox.height) return [bbox.x, bbox.y, bbox.width, bbox.height]
+    } catch (e) {
+      // getBBox may fail on some edge cases; ignore
+    }
+
+    const w = Number(svg.getAttribute('width')) || 0
+    const h = Number(svg.getAttribute('height')) || 0
+    if (w > 0 && h > 0) return [0, 0, w, h]
+    return [0, 0, 100, 100]
+  }
+
+  const setSvgViewBox = (svg, vb) => {
+    svg.setAttribute('viewBox', `${vb[0]} ${vb[1]} ${vb[2]} ${vb[3]}`)
+  }
+
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
+
+  const openSvgInNewTab = ({ source, initViewBox }) => {
+    const getClonedSvg = () => {
+      if (typeof source === 'string') {
+        const template = document.createElement('template')
+        template.innerHTML = source.trim()
+        const svg = template.content.querySelector('svg')
+        return svg ? svg.cloneNode(true) : null
+      }
+      if (source && typeof source.cloneNode === 'function') {
+        return source.cloneNode(true)
+      }
+      return null
+    }
+
+    const clone = getClonedSvg()
+    if (!clone) return
+    if (initViewBox && initViewBox.length === 4) {
+      clone.setAttribute('viewBox', initViewBox.join(' '))
+    }
+    if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    if (!clone.getAttribute('xmlns:xlink') && clone.innerHTML.includes('xlink:')) {
+      clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink')
+    }
+    // inject background to match current theme
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark'
+    const bg = getComputedStyle(document.body).backgroundColor || (isDark ? '#1e1e1e' : '#ffffff')
+    if (!clone.style.background) clone.style.background = bg
+
+    const serializer = new XMLSerializer()
+    const svgSource = serializer.serializeToString(clone)
+    const htmlSource = `<!doctype html><html><head><meta charset="utf-8" />
+      <style>
+        html, body { width: 100%; height: 100%; margin: 0; display: flex; align-items: center; justify-content: center; background: ${bg}; }
+        svg { max-width: 100%; max-height: 100%; height: auto; width: auto; }
+      </style>
+      </head><body>${svgSource}</body></html>`
+    const blob = new Blob([htmlSource], { type: 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    window.open(url, '_blank', 'noopener')
+
+    setTimeout(() => URL.revokeObjectURL(url), 5000)
+  }
+
+  const attachMermaidViewerButton = wrap => {
+    let btn = wrap.querySelector('.mermaid-open-btn')
+    if (!btn) {
+      btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'mermaid-open-btn'
+      wrap.appendChild(btn)
+    }
+
+    btn.innerHTML = '<i class="fa fa-search fa-fw" aria-hidden="true"></i>'
+
+    if (!btn.__mermaidViewerBound) {
+      btn.addEventListener('click', e => {
+        e.preventDefault()
+        e.stopPropagation()
+        const svg = wrap.__mermaidOriginalSvg || wrap.querySelector('svg')
+        if (!svg) return
+        const initViewBox = wrap.__mermaidInitViewBox
+        openSvgInNewTab({ source: svg, initViewBox })
+      })
+      btn.__mermaidViewerBound = true
+    }
+  }
+
+  // Zoom around a point (px, py) in the SVG viewport (in viewBox coordinates)
+  const zoomAtPoint = (vb, factor, px, py) => {
+    const w = vb[2] * factor
+    const h = vb[3] * factor
+    const nx = px - (px - vb[0]) * factor
+    const ny = py - (py - vb[1]) * factor
+    return [nx, ny, w, h]
+  }
+
+  const initMermaidGestures = wrap => {
+    // Clean up previous event listeners and pending frames
+    if (wrap.__mermaidAbortController) {
+      wrap.__mermaidAbortController.abort()
+      if (wrap.__mermaidRafId) cancelAnimationFrame(wrap.__mermaidRafId)
+    }
+    const ac = new AbortController()
+    wrap.__mermaidAbortController = ac
+    const svg = wrap.querySelector('svg')
+    if (!svg) return
+
+    // Ensure viewBox exists so gestures always work
+    const initVb = getSvgViewBox(svg)
+    wrap.__mermaidInitViewBox = initVb
+    wrap.__mermaidCurViewBox = initVb.slice()
+    setSvgViewBox(svg, initVb)
+    // Disable default gestures to prevent scroll chaining and pinch-zoom penetration in Chrome
+    svg.style.touchAction = 'none'
+
+    // Cache BoundingClientRect, throttled on scroll to reduce reflow
+    let cachedRect = svg.getBoundingClientRect()
+    let rectDirty = false
+    const markRectDirty = () => { rectDirty = true }
+    window.addEventListener('resize', markRectDirty, { signal: ac.signal })
+    window.addEventListener('scroll', markRectDirty, { signal: ac.signal, capture: true })
+    const getRect = () => {
+      if (rectDirty) {
+        cachedRect = svg.getBoundingClientRect()
+        rectDirty = false
+      }
+      return cachedRect
+    }
+
+    // Precompute clamp bounds from initial viewBox
+    const minW = initVb[2] * 0.1
+    const maxW = initVb[2] * 10
+    const minH = initVb[3] * 0.1
+    const maxH = initVb[3] * 10
+    const clampVb = vb => {
+      const out = vb.slice()
+      out[2] = clamp(out[2], minW, maxW)
+      out[3] = clamp(out[3], minH, maxH)
+      return out
+    }
+
+    // Throttle DOM updates using requestAnimationFrame
+    let pendingVb = null
+    let rafId = null
+    const applyVb = () => {
+      if (pendingVb) {
+        wrap.__mermaidCurViewBox = pendingVb
+        setSvgViewBox(svg, pendingVb)
+        pendingVb = null
+      }
+      rafId = null
+      wrap.__mermaidRafId = null
+    }
+    const setCurVb = vb => {
+      pendingVb = clampVb(vb)
+      if (!rafId) {
+        rafId = requestAnimationFrame(applyVb)
+        wrap.__mermaidRafId = rafId
+      }
+    }
+
+    const state = {
+      pointers: new Map(),
+      startVb: null,
+      startDist: 0,
+      lastPointerX: 0,
+      lastPointerY: 0
+    }
+
+    const onPointerDown = e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      svg.setPointerCapture(e.pointerId)
+      const curVb = wrap.__mermaidCurViewBox
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (state.pointers.size === 1) {
+        state.startVb = curVb.slice()
+        state.lastPointerX = e.clientX
+        state.lastPointerY = e.clientY
+      } else if (state.pointers.size === 2) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        state.startDist = Math.hypot(dx, dy)
+        state.startVb = curVb.slice()
+      }
+    }
+
+    const onPointerMove = e => {
+      if (!state.pointers.has(e.pointerId)) return
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      if (state.pointers.size === 1 && state.startVb) {
+        const p = state.pointers.values().next().value
+        const dxClient = p.x - state.lastPointerX
+        const dyClient = p.y - state.lastPointerY
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+        const dx = dxClient * (curVb[2] / rect.width)
+        const dy = dyClient * (curVb[3] / rect.height)
+        setCurVb([curVb[0] - dx, curVb[1] - dy, curVb[2], curVb[3]])
+        return
+      }
+      if (state.pointers.size === 2 && state.startVb && state.startDist > 0) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        const dist = Math.hypot(dx, dy)
+        if (!dist) return
+        const factor = state.startDist / dist
+        const cx = (pts[0].x + pts[1].x) / 2
+        const cy = (pts[0].y + pts[1].y) / 2
+        const px = curVb[0] + (cx - rect.left) * (curVb[2] / rect.width)
+        const py = curVb[1] + (cy - rect.top) * (curVb[3] / rect.height)
+        setCurVb(zoomAtPoint(state.startVb, factor, px, py))
+      }
+    }
+
+    const onPointerUpOrCancel = e => {
+      // Release PointerCapture to avoid event capture anomalies
+      if (svg.hasPointerCapture && svg.hasPointerCapture(e.pointerId)) {
+        svg.releasePointerCapture(e.pointerId)
+      }
+      state.pointers.delete(e.pointerId)
+      if (state.pointers.size === 0) {
+        state.startVb = null
+        state.startDist = 0
+      } else if (state.pointers.size === 1) {
+        const p = state.pointers.values().next().value
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+      }
+    }
+
+    const onWheel = e => {
+      // Prevent event bubbling from triggering external scroll
+      e.preventDefault()
+      e.stopPropagation()
+      // Normalize deltaY across deltaMode (Chrome uses pixels, Safari uses lines)
+      let delta = e.deltaY
+      if (e.deltaMode === 1) delta *= 16
+      else if (e.deltaMode === 2) delta *= 400
+
+      // Continuous zoom factor: smoother than fixed 1.1/0.9 steps
+      const zoomFactor = Math.pow(1.001, delta)
+
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      const px = curVb[0] + (e.clientX - rect.left) * (curVb[2] / rect.width)
+      const py = curVb[1] + (e.clientY - rect.top) * (curVb[3] / rect.height)
+      setCurVb(zoomAtPoint(curVb, zoomFactor, px, py))
+    }
+
+    const onDblClick = () => {
+      const init = wrap.__mermaidInitViewBox
+      if (init) setCurVb(init)
+    }
+
+    svg.addEventListener('pointerdown', onPointerDown, { signal: ac.signal })
+    svg.addEventListener('pointermove', onPointerMove, { signal: ac.signal })
+    svg.addEventListener('pointerup', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('pointercancel', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('wheel', onWheel, { passive: false, signal: ac.signal })
+    svg.addEventListener('dblclick', onDblClick, { signal: ac.signal })
+  }
+
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      // Clean up event listeners before removing old SVG
+      if (item.__mermaidAbortController) {
+        item.__mermaidAbortController.abort()
+      }
+      const oldSvg = item.querySelector('svg')
+      if (oldSvg) oldSvg.remove()
+      let config = {}
+      try {
+        config = mermaidSrc.dataset.config ? JSON.parse(mermaidSrc.dataset.config) : {}
+      } catch (e) {
+        console.warn('[mermaid] failed to parse dataset.config:', e)
+      }
+      if (!config.theme) {
+        config.theme = theme
+      }
+      const mermaidThemeConfig = `%%{init: ${JSON.stringify(config)}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+        if (true) initMermaidGestures(item)
+        item.__mermaidOriginalSvg = svg
+        if (true) attachMermaidViewerButton(item)
+      }
+
+      const handleError = err => {
+        console.error(`[mermaid] render failed for block #${index}:`, err)
+        const errorEl = document.createElement('div')
+        errorEl.className = 'mermaid-error'
+        errorEl.textContent = `Mermaid render error: ${err.message || err}`
+        mermaidSrc.insertAdjacentElement('afterend', errorEl)
+      }
+
+      try {
+        const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+        // mermaid v9 and v10 compatibility
+        if (typeof renderFn === 'string') {
+          renderMermaid(renderFn)
+        } else {
+          renderFn.then(({ svg }) => renderMermaid(svg)).catch(handleError)
+        }
+      } catch (err) {
+        handleError(err)
+      }
+    })
+  }
+
+  const codeToMermaid = $article => {
+    const codeMermaidEle = $article.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    const $article = document.getElementById('article-container')
+    if (!$article) return
+
+    if (false) codeToMermaid($article)
+    const $mermaid = $article.querySelectorAll('.mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@11.16.0/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script></div><script src="/js/custom.js" defer></script><script src="/js/photography.js" defer></script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><i class="fas fa-spinner fa-pulse" id="loading-status" hidden="hidden"></i><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="local-search-input"><input placeholder="搜索文章..." type="text"/></div><hr/><div id="local-search-results"></div><div class="ais-Pagination" id="local-search-pagination" style="display:none;"><ul class="ais-Pagination-list"></ul></div><div id="local-search-stats"></div></div><div id="search-mask"></div><script src="/js/search/local-search.js?v=5.6.0"></script></div></div></body></html>

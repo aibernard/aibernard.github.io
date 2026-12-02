@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://aibernard.github.io/sitemap.xml
