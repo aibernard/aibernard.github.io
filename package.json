@@ -12,7 +12,7 @@
     "version": "7.3.0"
   },
   "dependencies": {
-    "exiftool-vendored": "39.4.0",
+    "exiftool-vendored": "39.5.0",
     "hexo": "^7.0.0",
     "hexo-deployer-git": "^4.0.0",
     "hexo-generator-archive": "^2.0.0",
